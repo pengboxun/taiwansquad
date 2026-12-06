@@ -1,0 +1,36 @@
+{
+  "name": "taiwan-squad-lane-101",
+  "version": "0.1.0",
+  "description": "Taiwan Squad: Lane 101 - browser 3D first-person tactical hostage rescue",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pengboxun/taiwansquad.git"
+  },
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/pengboxun/taiwansquad/issues"
+  },
+  "homepage": "https://github.com/pengboxun/taiwansquad#readme",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@fontsource/noto-sans-tc": "^5.3.1",
+    "@pmndrs/assets": "^1.7.0",
+    "n8ao": "^2.1.1",
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "private": true,
+  "type": "module"
+}

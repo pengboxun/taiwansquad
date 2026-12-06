@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- TODO(UI/Audio agent): OWNER = UI/Audio agent for the overlay markup below.
+     Engine keeps: #app > canvas#game and the module script tag. -->
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#05070b" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <title>Taiwan Squad: Lane 101 · 台灣特勤：巷弄 101</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+    </div>
+    <div id="ui-root" data-state="boot">
+      <!-- UI/Audio agent: screens (menu, briefing, HUD, pause, end) are built by src/ui/UISystem.ts.
+           #loading is updated by main.ts during boot and faded out by the UI once systems are ready. -->
+      <div id="boot">
+        <div id="boot-title">TAIWAN SQUAD<span>巷弄突擊 · LANE 101</span></div>
+        <div id="loading">Loading 0%</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
