@@ -6,6 +6,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Quaternion, Vector3, Addit
 import type { Collider, PhysicsCharacter } from '../core/Physics';
 import type { Door, EnemyHandle, EnemyRole, EnemySpawn, EnemyState } from '../types';
 import { Humanoid, makeRifle, type HumanoidLook, type RifleModel } from './Humanoid';
+import { OperatorFigure, type RiflePose as OpRiflePose } from './Operator';
 import type { AISystem } from './AISystem';
 
 // ---------------------------------------------------------------------------
@@ -90,7 +91,12 @@ export class Enemy {
   readonly role: EnemyRole;
   readonly spawn: EnemySpawn;
   readonly handle: EnemyHandle;
-  readonly model: Humanoid;
+  /** Primitive fallback figure (only when operator.glb failed to load). */
+  readonly model: Humanoid | null;
+  /** glTF operator figure (null = fallback). */
+  readonly op: OperatorFigure | null;
+  /** Visual root of whichever figure is in use. */
+  readonly root: Group;
   readonly rifle: RifleModel;
   char: PhysicsCharacter | null;
   private hitboxes: Hitbox[] = [];
@@ -161,6 +167,9 @@ export class Enemy {
   private flashT = 0;
   private breath = Math.random() * 10;
   private headYawAnim = 0;
+  private aimPt = new Vector3();
+  private aimPtValid = false;
+  private shadowsOn = true;
   private tmpL = new Vector3();
   private tmpR = new Vector3();
 
@@ -171,12 +180,22 @@ export class Enemy {
     this.spawn = spawn;
     this.yaw = this.desiredYaw = this.lookBase = spawn.yaw ?? 0;
 
-    const look = LOOKS[index % LOOKS.length];
-    this.model = new Humanoid(look);
-    this.model.root.name = `enemy-${this.id}`;
-    this.rifle = makeRifle();
-    this.model.chestMount.add(this.rifle.group);
-    game.scene.add(this.model.root);
+    const tpl = ai.operator;
+    if (tpl) {
+      this.model = null;
+      this.op = new OperatorFigure(tpl, index);
+      this.root = this.op.root;
+      this.rifle = { group: this.op.rifle as Group, gripR: tpl.gripPos.R.clone(), gripL: tpl.gripPos.L.clone(), muzzle: this.op.muzzle, flash: this.op.flash };
+    } else {
+      const look = LOOKS[index % LOOKS.length];
+      this.model = new Humanoid(look);
+      this.op = null;
+      this.root = this.model.root;
+      this.rifle = makeRifle();
+      this.model.chestMount.add(this.rifle.group);
+    }
+    this.root.name = `enemy-${this.id}`;
+    game.scene.add(this.root);
 
     const tracerMat = new MeshBasicMaterial({ color: '#ffd59a', transparent: true, opacity: 0.55, blending: AdditiveBlending, depthWrite: false });
     this.tracer = new Mesh(new BoxGeometry(0.012, 0.012, 1), tracerMat);
@@ -196,7 +215,7 @@ export class Enemy {
 
     this.state = this.defaultState();
     if (this.state === 'sleeping') this.sit = 1;
-    this.model.root.position.copy(this.char.position);
+    this.root.position.copy(this.char.position);
     this.lastPos.copy(this.char.position);
     this.routeIdx = this.closestRouteIndex();
 
@@ -220,7 +239,7 @@ export class Enemy {
       get alive() {
         return self.state !== 'dead';
       },
-      object: this.model.root,
+      object: this.root,
       getHeadPos: (out = new Vector3()) => self.getHeadPos(out),
     };
     this.syncVisual(0);
@@ -253,7 +272,8 @@ export class Enemy {
 
   private updateHitboxes() {
     if (!this.char) return;
-    const m = this.model;
+    if (this.op) return this.updateHitboxesOperator();
+    const m = this.model!;
     const head = m.headLocal(_v);
     for (const h of this.hitboxes) {
       if (h.kind === 'head') {
@@ -293,12 +313,13 @@ export class Enemy {
 
   dispose() {
     this.removePhysics();
-    this.model.root.removeFromParent();
+    this.root.removeFromParent();
+    this.op?.dispose();
     this.tracer.removeFromParent();
     (this.tracer.material as MeshBasicMaterial).dispose();
     this.tracer.geometry.dispose();
     this.droppedRifle?.removeFromParent();
-    (this.rifle.flash.material as MeshBasicMaterial).dispose();
+    if (!this.op) (this.rifle.flash.material as MeshBasicMaterial).dispose();
   }
 
   // -------------------------------------------------------------------------
@@ -321,7 +342,7 @@ export class Enemy {
     return this.state === 'alerted' || this.state === 'combat' || this.state === 'searching';
   }
   getHeadPos(out = new Vector3()): Vector3 {
-    return this.model.getHeadWorld(out);
+    return this.op ? this.op.getHeadWorld(out) : this.model!.getHeadWorld(out);
   }
   /** Eye/gun origin used for LOS and shooting. */
   eye(out = new Vector3()): Vector3 {
@@ -460,6 +481,7 @@ export class Enemy {
     const dmg = part === 'head' ? Math.max(100, amount) : amount;
     this.hp = Math.max(0, this.hp - dmg);
     this.flinch = 1;
+    if (this.hp > 0) this.op?.hit(part === 'head');
     if (this.hp <= 0) {
       this.killedBy = shooter ?? null;
       this.headshot = part === 'head';
@@ -498,6 +520,8 @@ export class Enemy {
     this.fallAxis.crossVectors(UP, dir).normalize();
     this.deathT = 0;
     this.burstLeft = 0;
+    // operator figure: the death clip topples backwards, so turn to face the shooter first
+    if (this.op) this.op.die((from ? yawTo(from.x - this.pos.x, from.z - this.pos.z) : this.yaw) + rand(-0.35, 0.35));
     this.setState('dead');
     this.removePhysics();
     if (this.droppedRifle === null) this.dropRifle(dir.clone().applyAxisAngle(UP, this.yaw).multiplyScalar(1.2).setY(1));
@@ -529,6 +553,7 @@ export class Enemy {
     let wantMove: Vector3 | null = null;
     let speed = 0;
     this.aimAtHostage = false;
+    this.aimPtValid = false;
 
     // awareness decay when not seeing anything
     if (!this.seesPlayer) {
@@ -716,6 +741,8 @@ export class Enemy {
       }
     }
     if (target) {
+      this.aimPt.copy(target);
+      this.aimPtValid = true;
       this.desiredYaw = yawTo(target.x - this.pos.x, target.z - this.pos.z);
       if (this.reaction > 0) this.reaction -= dt;
       else this.fireLogic(target, now, sees);
@@ -884,7 +911,8 @@ export class Enemy {
   // Visuals (per rendered frame)
   // -------------------------------------------------------------------------
   syncVisual(dt: number) {
-    const m = this.model;
+    if (this.op) return this.syncOperator(dt);
+    const m = this.model!;
     const p = m.pose;
     const root = m.root;
     if (this.char) {
@@ -1072,8 +1100,118 @@ export class Enemy {
     this.updateHitboxes();
   }
 
+  // -------------------------------------------------------------------------
+  // glTF operator figure (per rendered frame)
+  // -------------------------------------------------------------------------
+  private syncOperator(dt: number) {
+    const op = this.op!;
+    const root = this.root;
+    const dead = this.state === 'dead';
+    if (this.char) {
+      root.position.copy(this.char.position);
+      this.handle.pos.copy(this.char.position);
+    }
+    if (!dead) root.rotation.y = this.yaw;
+
+    // measured speed (drives the gait)
+    if (dt > 0) {
+      const inst = _v.subVectors(root.position, this.lastPos).setY(0).length() / dt;
+      this.speed = damp(this.speed, Math.min(inst, 6), 10, dt);
+    }
+    this.lastPos.copy(root.position);
+
+    if (this.flashT > 0) {
+      this.flashT -= dt;
+      this.rifle.flash.visible = this.flashT > 0 && !this.droppedRifle;
+      this.rifle.flash.rotation.z = Math.random() * 6;
+      if (this.flashT <= 0) this.tracer.visible = false;
+    }
+    this.animateDroppedRifle(dt);
+
+    let riflePose: OpRiflePose = 'low';
+    let hands: 'rifle' | 'face' | 'up' | 'slack' = 'rifle';
+    let aim: Vector3 | null = null;
+    switch (this.state) {
+      case 'sleeping':
+        riflePose = 'floor';
+        hands = 'slack';
+        break;
+      case 'combat':
+        riflePose = this.seesPlayer || this.aimAtHostage || this.burstLeft > 0 ? 'aim' : 'low';
+        if (this.aimPtValid) aim = this.aimPt;
+        break;
+      case 'alerted':
+        if (this.role === 'executioner' && this.ai.hostageCaptive()) {
+          riflePose = 'aim';
+          const h = this.ai.game.world.hostage;
+          if (h) aim = _v3.set(h.pos.x, h.pos.y + 1.1, h.pos.z);
+        }
+        break;
+      case 'searching':
+        riflePose = 'aim';
+        break;
+      case 'stunned':
+        riflePose = 'hang';
+        hands = 'face';
+        break;
+      case 'surrendered':
+      case 'restrained':
+        hands = 'up';
+        break;
+    }
+    if (this.droppedRifle && hands === 'rifle') hands = 'slack';
+    this.crouch = damp(this.crouch, this.state === 'stunned' ? 0.35 : this.crouchTarget, 6, dt);
+    this.flinch = damp(this.flinch, 0, 8, dt);
+
+    const animate = dead ? !op.finished : this.ai.shouldAnimate(root.position);
+    // far figures stop casting shadows (skinned shadow passes are the main per-enemy cost)
+    const near = this.ai.nearCamera(root.position, 28);
+    if (near !== this.shadowsOn) {
+      this.shadowsOn = near;
+      op.setShadows(near);
+    }
+    op.update(
+      {
+        dt,
+        speed: this.speed,
+        crouch: this.crouch,
+        state: this.state,
+        riflePose,
+        hands,
+        aimTarget: aim,
+        recoil: this.flashT > 0 ? 1 : 0,
+        hasRifle: !this.droppedRifle,
+      },
+      animate || dt === 0,
+    );
+    if (animate) this.updateHitboxes();
+  }
+
+  private updateHitboxesOperator() {
+    const op = this.op!;
+    const a = _v, b = _v2;
+    for (const h of this.hitboxes) {
+      if (h.kind === 'head') {
+        op.headLocalPos(a);
+        h.c.setTranslationWrtParent({ x: a.x, y: a.y - BODY_CENTER, z: a.z });
+      } else if (h.kind === 'torso') {
+        op.chestBox(a, b);
+        _q.setFromUnitVectors(UP, b);
+        h.c.setTranslationWrtParent({ x: a.x, y: a.y - BODY_CENTER, z: a.z });
+        h.c.setRotationWrtParent({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      } else {
+        op.limb(h.kind, a, b);
+        const mid = _v3.copy(a).add(b).multiplyScalar(0.5);
+        const dir = b.sub(a);
+        if (dir.lengthSq() > 1e-6) _q.setFromUnitVectors(UP, dir.normalize());
+        h.c.setTranslationWrtParent({ x: mid.x, y: mid.y - BODY_CENTER, z: mid.z });
+        h.c.setRotationWrtParent({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      }
+    }
+  }
+
   private animateDeath(dt: number) {
-    const m = this.model;
+    const m = this.model!;
     const p = m.pose;
     this.deathT += dt;
     const t = this.deathT;

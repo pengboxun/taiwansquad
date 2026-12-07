@@ -145,3 +145,22 @@ HostageHandle { pos, state: 'captive'|'freed'|'following'|'extracted'|'dead', ob
 - Shadow casters: moon + at most ~3 local lights with `castShadow` (512–1024 maps). Everything static: `castShadow = receiveShadow = true`.
 - Don't add anything to `scene.fog`/`scene.environment`/`scene.background` — Atmosphere owns them.
 - `camera` is a child of `scene`: attach viewmodels/flashlight to `game.camera`.
+
+## Enemy figure (glTF operator)
+
+Every enemy uses `public/assets/characters/operator.glb` (credits: `CREDITS.md`), loaded once by `AISystem.init`
+(`loadOperatorTemplate` in `src/ai/Operator.ts`) and cloned per enemy with `SkeletonUtils.clone`
+(geometry/materials shared; 3 body tint variants, goggles toggled per enemy). If the file is missing or broken the
+loader returns `null` and `Enemy` falls back to the primitive `Humanoid` figure, so the game never breaks.
+
+- Asset: 65-bone Mixamo-named skeleton, faces −Z, feet at y = 0, 1.80 m, 3 skinned meshes (`op_body`, `op_head`,
+  `op_goggles`) + rigid `Rifle` node (child `muzzle`) ≈ 11.5k tris, 4 draw calls, Meshopt + WebP, ≈ 1.8 MB.
+- Clips: `Idle` (rifle low-ready) `Walk` `Run` `CrouchIdle` `CrouchWalk` `IdleUnarmed` `CrouchUnarmed` `Sleep` `Death`
+  and additive `Hit`/`HitHead`. All clip times are driven manually: the locomotion clips share one gait phase advanced
+  by the measured ground speed, clip weights are damped by `EnemyState`, speed and crouch (Σ weights = 1).
+- Arms are not animated for the rifle: two-bone IK solves both arms to the rifle grips every frame; the rifle is placed
+  low-ready (chest-relative), shouldered (root-relative, pitched at the aim target) or on the floor/dropped.
+- Hit volumes (`{kind:'enemy', id, part}`) are re-fitted to the head / chest / arm bones every animated frame.
+  `getHeadPos` returns the head bone centre; `muzzleWorld` the `muzzle` node.
+- LOD: enemies farther than 40 m **and** outside the view frustum skip mixer + IK; farther than 28 m they stop
+  casting shadows; dead bodies freeze once the death clip ends.

@@ -12,11 +12,12 @@
  * Events emitted: enemyStateChanged, alarmRaised, executionTimer (20..0, -1 = cancelled),
  * shot, hit, noise (gunshot / voice), toast.
  */
-import { PointLight, SpotLight, Vector3 } from 'three';
+import { Frustum, Matrix4, PointLight, Sphere, SpotLight, Vector3 } from 'three';
 import type { Game } from '../core/Game';
 import type { Door, EnemyState, GameEvents, System } from '../types';
 import { Enemy, TUNING, yawTo } from './Enemy';
 import { Nav } from './Nav';
+import { loadOperatorTemplate, type OperatorTemplate } from './Operator';
 
 export interface AwarenessInfo {
   id: string;
@@ -31,6 +32,10 @@ const FLASH_RADIUS = 10;
 const _a = new Vector3();
 const _b = new Vector3();
 const _c = new Vector3();
+const _proj = new Matrix4();
+const _sph = new Sphere();
+/** Enemies farther than this AND off-screen skip skeleton animation + IK. */
+const ANIM_RANGE = 40;
 
 export class AISystem implements System {
   game!: Game;
@@ -50,11 +55,15 @@ export class AISystem implements System {
   private nearMiss: { e: Enemy; from: Vector3 }[] = [];
   private percIndex = 0;
   private offs: (() => void)[] = [];
+  /** glTF operator figure template; null = primitive fallback figures. */
+  operator: OperatorTemplate | null = null;
+  private frustum = new Frustum();
   /** Optional debug log of emitted AI events (tests). */
   debugLog: string[] | null = null;
 
-  init(game: Game): void {
+  async init(game: Game): Promise<void> {
     this.game = game;
+    this.operator = await loadOperatorTemplate(game);
     this.nav = new Nav(game);
     this.spawnAll();
     const ev = game.events;
@@ -124,8 +133,27 @@ export class AISystem implements System {
     this.flushNearMisses();
     const s = this.game.state;
     const animDt = s === 'playing' || s === 'won' || s === 'lost' ? dt : 0;
+    const cam = this.game.camera;
+    cam.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(_proj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     for (const e of this.enemies) e.syncVisual(animDt);
     if (s === 'playing') this.tickExecution(dt);
+  }
+
+  nearCamera(feet: Vector3, range: number): boolean {
+    const cam = this.game.camera.position;
+    const dx = cam.x - feet.x, dy = cam.y - feet.y, dz = cam.z - feet.z;
+    return dx * dx + dy * dy + dz * dz < range * range;
+  }
+
+  /** Animate this enemy's skeleton? Within ANIM_RANGE of the camera, or inside the view frustum. */
+  shouldAnimate(feet: Vector3): boolean {
+    const cam = this.game.camera.position;
+    const dx = cam.x - feet.x, dy = cam.y - feet.y, dz = cam.z - feet.z;
+    if (dx * dx + dy * dy + dz * dz < ANIM_RANGE * ANIM_RANGE) return true;
+    _sph.center.set(feet.x, feet.y + 0.9, feet.z);
+    _sph.radius = 1.4;
+    return this.frustum.intersectsSphere(_sph);
   }
 
   dispose(): void {

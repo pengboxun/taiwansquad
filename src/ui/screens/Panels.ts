@@ -143,6 +143,16 @@ export function buildControlsPanel(onBack: () => void): HTMLElement {
       ),
     ),
   );
+  panel.append(
+    h(
+      'p',
+      { class: 'tip' },
+      bi(
+        '角色模型 "Operator character" (CC BY 4.0)，動畫 Quaternius (CC0) — 詳見 CREDITS.md',
+        'Operator character model (CC BY 4.0) and Quaternius animations (CC0): see CREDITS.md',
+      ),
+    ),
+  );
   const back = h('button', { class: 'btn ghost' }, bi('返回', 'Back'));
   back.addEventListener('click', onBack);
   panel.append(h('footer', { class: 'sheet-foot' }, back));
