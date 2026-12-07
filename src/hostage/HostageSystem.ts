@@ -81,6 +81,7 @@ export class HostageSystem implements System {
     this.offs.push(
       game.events.on('hit', (e) => this.onHit(e)),
       game.events.on('restartRequested', () => this.spawn()),
+      game.events.on('qualityChanged', () => this.applyShadowQuality()),
     );
   }
 
@@ -206,7 +207,16 @@ export class HostageSystem implements System {
     }
     this.handle.pos.copy(pos);
     this.game.world.hostage = this.handle;
+    this.applyShadowQuality();
     this.syncVisual(0);
+  }
+
+  /** Low quality: the hostage casts no shadows (35 draw calls per shadow pass for nearly nothing). */
+  private applyShadowQuality() {
+    const cast = this.game.renderer.quality !== 'low';
+    this.model?.root.traverse((o) => {
+      if ((o as any).isMesh) (o as any).castShadow = cast;
+    });
   }
 
   // -------------------------------------------------------------------------
