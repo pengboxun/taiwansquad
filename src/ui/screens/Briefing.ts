@@ -139,7 +139,7 @@ export class Briefing {
         h('div', null, h('span', { class: 'k', text: '敵方 HOSTILES' }), this.hostilesEl, h('span', { class: 'v en', text: 'armed · est.' })),
         h('div', null, h('span', { class: 'k', text: '人質 HOSTAGE' }), h('b', { class: 'big', text: '4F' }), h('span', { class: 'v en', text: 'last known' })),
       ),
-      h('p', { class: 'warn' }, h('b', { text: '警告 ' }), '一旦觸發警報，人質將在倒數後遭處決。', h('br'), h('span', { class: 'en', text: 'If the alarm is raised, the hostage will be executed when the countdown ends.' })),
+      h('p', { class: 'warn' }, h('b', { text: '警告 ' }), '一旦觸發警報，全體敵人會圍攻你，人質也可能被流彈擊中。', h('br'), h('span', { class: 'en', text: 'If the alarm is raised, the whole crew converges on you and a stray round can kill the hostage. No timer.' })),
     );
 
     const entries = h('div', { class: 'panel entries' }, h('div', { class: 'panel-label' }, bi('選擇入口', 'Choose entry', 'bi')));

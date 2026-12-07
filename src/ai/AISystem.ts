@@ -28,6 +28,11 @@ export interface AwarenessInfo {
 
 const PERCEPTION_HZ = 20;
 const EXECUTION_SECONDS = 20;
+/**
+ * The execution countdown is OFF: raising the alarm only brings the crew down on you, with no
+ * clock. (The hostage can still be killed by stray gunfire.) Set to true to bring it back.
+ */
+const EXECUTION_TIMER_ENABLED = false;
 const FLASH_RADIUS = 10;
 const _a = new Vector3();
 const _b = new Vector3();
@@ -53,6 +58,11 @@ export class AISystem implements System {
   private selfNoise = false;
   private percAcc = 0;
   private nearMiss: { e: Enemy; from: Vector3 }[] = [];
+  /** Silenced-shot noises held back until the bullet's 'hit' is known (see onNoise). */
+  private pendingQuiet: GameEvents['noise'][] = [];
+  private lastShotSuppressed = false;
+  /** Set when a silenced shot killed its target outright this frame: that shot stays silent. */
+  private quietKill = false;
   private percIndex = 0;
   private offs: (() => void)[] = [];
   /** glTF operator figure template; null = primitive fallback figures. */
@@ -96,6 +106,8 @@ export class AISystem implements System {
 
   reset(): void {
     this.nearMiss = [];
+    this.pendingQuiet = [];
+    this.quietKill = false;
     for (const e of this.enemies) {
       this.game.world.enemies.delete(e.id);
       e.dispose();
@@ -308,7 +320,17 @@ export class AISystem implements System {
   // -------------------------------------------------------------------------
   // Events in
   // -------------------------------------------------------------------------
-  private onNoise({ pos, radius, source, kind }: GameEvents['noise']) {
+  private onNoise(ev: GameEvents['noise']) {
+    // A silenced shot's noise arrives BEFORE its 'hit'. Hold it until we know whether the shot
+    // killed outright: a one-shot silent kill makes no noise at all, anything else is heard.
+    if (ev.source === 'player' && ev.kind === 'suppressed') {
+      this.pendingQuiet.push({ ...ev, pos: ev.pos.clone() });
+      return;
+    }
+    this.handleNoise(ev);
+  }
+
+  private handleNoise({ pos, radius, source, kind }: GameEvents['noise']) {
     if (this.selfNoise || this.game.state !== 'playing') return;
     const src = this.getEnemy(source);
     if (src && kind !== 'voice' && kind !== 'gunshot') return; // enemies' own small noises
@@ -358,12 +380,14 @@ export class AISystem implements System {
     if (target.kind !== 'enemy') return;
     const e = this.getEnemy(target.id);
     if (!e || !e.alive) return;
-    e.damage(damage, target.part, this.shooterPos(shooter), shooter);
+    const killed = e.damage(damage, target.part, this.shooterPos(shooter), shooter);
+    if (killed && shooter === 'player' && this.lastShotSuppressed) this.quietKill = true;
   }
 
   /** Bullets snapping past an enemy's head alert it. */
-  private onShot({ from, dir, shooter }: GameEvents['shot']) {
+  private onShot({ from, dir, shooter, suppressed }: GameEvents['shot']) {
     if (shooter !== 'player') return;
+    this.lastShotSuppressed = !!suppressed;
     const tmp = new Vector3();
     for (const e of [...this.enemies]) {
       if (!e.active || e.state === 'combat') continue;
@@ -380,7 +404,16 @@ export class AISystem implements System {
   }
 
   private flushNearMisses() {
-    if (!this.nearMiss.length) return;
+    if (!this.nearMiss.length && !this.pendingQuiet.length && !this.quietKill) return;
+    const quiet = this.pendingQuiet;
+    this.pendingQuiet = [];
+    if (this.quietKill) {
+      // One-shot silenced kill: no noise, no near-miss alerts. Only finding the body can give it away.
+      this.quietKill = false;
+      this.nearMiss = [];
+      return;
+    }
+    for (const n of quiet) this.handleNoise(n);
     const list = this.nearMiss;
     this.nearMiss = [];
     for (const { e, from } of list) if (e.alive && e.active && e.state !== 'combat') e.alert(from);
@@ -552,6 +585,7 @@ export class AISystem implements System {
   }
 
   private startExecution() {
+    if (!EXECUTION_TIMER_ENABLED) return;
     if (this.execT >= 0 || this.executed) return;
     const ex = this.executioner();
     if (!ex || !this.hostageCaptive()) return;

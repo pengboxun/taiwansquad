@@ -138,8 +138,8 @@ export function buildControlsPanel(onBack: () => void): HTMLElement {
       'p',
       { class: 'tip' },
       bi(
-        '提示：警報一旦響起，處決倒數即開始。保持安靜，善用門縫鏡與閃光彈。',
-        'Tip: once the alarm is raised the execution countdown starts. Stay quiet; use the optiwand and flashbangs.',
+        '提示：消音手槍一槍擊殺不會驚動其他人；爆頭一擊斃命。保持安靜，善用閃光彈。',
+        'Tip: a one-shot kill with the silenced pistol alerts no one, and headshots kill instantly. Stay quiet; use flashbangs.',
       ),
     ),
   );

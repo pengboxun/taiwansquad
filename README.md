@@ -11,8 +11,9 @@ Built with three.js r187, pmndrs/postprocessing + N8AO, Rapier (WASM) physics an
 You are a lone 維安特勤隊 operator. Pick an entry in the briefing, get to the 4th floor, free the
 hostage and walk them back to the police van at the mouth of the lane.
 
-- If any hostile raises the **alarm**, the executioner starts a **20-second countdown**. Kill or
-  flashbang the executioner to stop it, or reach the hostage first.
+- If any hostile raises the **alarm**, the whole crew converges on you (there is no timer), and
+  a stray round can still kill the hostage. A one-shot kill with the silenced pistol alerts no one;
+  headshots are instant kills.
 - Enemies see better in light and when you are standing or sprinting. Crouch in the dark to stay hidden.
   Suppressed shots are quiet. Breach charges and flashbangs are not.
 - The after-action report rates you **GHOST** (never seen), **PROFESSIONAL** (seen, no alarm) or **LOUD**.
