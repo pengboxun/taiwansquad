@@ -16,7 +16,9 @@ import type { Collider, PhysicsCharacter } from '../core/Physics';
 import type { EntryId, GearType, PlayerHandle, System } from '../types';
 import { Effects } from './Effects';
 import { Gear, GROUP_PLAYER } from './Gear';
+import { loadSavedLoadout, sanitizeLoadout, SOLDIERS, type LoadoutConfig, type SoldierDef } from './Loadout';
 import { PlayerOverlay } from './Overlay';
+import { MAT } from './WeaponModels';
 import { Weapons, type WeaponId } from './Weapons';
 
 const STAND_H = 1.8;
@@ -35,16 +37,18 @@ export type Stance = 'standing' | 'crouching' | 'sprinting';
 
 /** Snapshot returned by `PlayerSystem.getHudState()` (fresh object each call). */
 export interface PlayerHudState {
-  hp: number; // 0..100
-  weapon: WeaponId; // 'pistol' | 'carbine'
+  hp: number; // 0..maxHp
+  maxHp: number;
+  weapon: WeaponId;
   ammo: number; // rounds in the magazine
   reserve: number; // spare rounds (not mags)
   gear: Record<GearType, number>; // counts (lockpick = 1, reusable tool)
-  selectedGear: GearType; // 'flashbang' | 'breachCharge' | 'lockpick'
+  selectedGear: GearType; // 'flashbang' | 'breachCharge' | 'lockpick' | 'medkit'
   stance: Stance;
   lean: number; // -1 (left) .. 1 (right)
   // --- extras (optional for the UI) ---
   weaponLabel: string; // e.g. 'USP 滅音手槍'
+  soldierLabel: string; // e.g. '先鋒 VANGUARD'
   magSize: number;
   ads: boolean;
   reloading: boolean;
@@ -92,8 +96,11 @@ export class PlayerSystem implements System {
   private currFeet = new Vector3();
   private renderFeet = new Vector3();
 
-  // --- life ---
-  hp = MAX_HP;
+  // --- life & soldier ---
+  loadout: LoadoutConfig = loadSavedLoadout();
+  soldier: SoldierDef = SOLDIERS[this.loadout.soldier];
+  maxHp = this.soldier.maxHp;
+  hp = this.maxHp;
   alive = true;
   deathT = 0;
   private dmgFlash = 0;
@@ -120,8 +127,8 @@ export class PlayerSystem implements System {
 
     this.handle = {
       pos: this.body.position,
-      hp: MAX_HP,
-      maxHp: MAX_HP,
+      hp: this.maxHp,
+      maxHp: this.maxHp,
       crouched: false,
       alive: true,
       getEyePos: (out = new Vector3()) => out.copy(this.eye),
@@ -135,12 +142,17 @@ export class PlayerSystem implements System {
     this.overlay = new PlayerOverlay();
     this.weapons = new Weapons(game, this, this.fx);
     this.gear = new Gear(game, this, this.fx);
+    this.applyLoadout(this.loadout);
 
     const ev = game.events;
     this.offs.push(
       ev.on('entrySelected', ({ entry }) => {
         this.entry = entry;
         this.spawnName = null;
+        if (game.state !== 'playing') this.resetAll();
+      }),
+      ev.on('loadoutChanged', (cfg) => {
+        this.applyLoadout(sanitizeLoadout(cfg as Partial<LoadoutConfig>));
         if (game.state !== 'playing') this.resetAll();
       }),
       ev.on('restartRequested', ({ entry, spawn }) => {
@@ -160,11 +172,34 @@ export class PlayerSystem implements System {
     this.syncCamera();
   }
 
+  /** Apply chosen soldier + weapons + tactical gear counts. */
+  applyLoadout(cfg: LoadoutConfig): void {
+    this.loadout = sanitizeLoadout(cfg);
+    this.soldier = SOLDIERS[this.loadout.soldier] ?? SOLDIERS.vanguard;
+    this.maxHp = this.soldier.maxHp;
+    this.handle.maxHp = this.maxHp;
+    MAT.sleeve.color.setHex(this.soldier.sleeveHex);
+    MAT.glove.color.setHex(this.soldier.gloveHex);
+    this.weapons.recoilMult = this.soldier.recoilMult;
+    this.weapons.reloadMult = this.soldier.reloadMult;
+    this.weapons.adsMult = this.soldier.adsMult;
+    this.weapons.setLoadout(this.loadout.secondary, this.loadout.primary);
+    this.gear.setLoadout(
+      {
+        flashbang: this.loadout.flashbang,
+        breachCharge: this.loadout.breachCharge,
+        medkit: this.loadout.medkit,
+      },
+      this.soldier.lockpickTime,
+    );
+  }
+
   // ------------------------------------------------------------------ public API
   getHudState(): PlayerHudState {
     const w = this.weapons.state;
     return {
       hp: this.hp,
+      maxHp: this.maxHp,
       weapon: this.weapons.current,
       ammo: w.ammo,
       reserve: w.reserve,
@@ -173,6 +208,7 @@ export class PlayerSystem implements System {
       stance: this.sprinting ? 'sprinting' : this.crouched ? 'crouching' : 'standing',
       lean: this.lean,
       weaponLabel: w.def.label,
+      soldierLabel: `${this.soldier.callsignZh} ${this.soldier.callsignEn}`,
       magSize: w.def.magSize,
       ads: this.weapons.ads > 0.5,
       reloading: this.weapons.reloading,
@@ -201,7 +237,13 @@ export class PlayerSystem implements System {
     this.shakeAmt = Math.min(1.5, this.shakeAmt + a);
   }
 
-  // ------------------------------------------------------------------ damage
+  // ------------------------------------------------------------------ damage & heal
+  heal(amount: number): void {
+    if (!this.alive || amount <= 0) return;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+    this.handle.hp = this.hp;
+  }
+
   takeDamage(amount: number, from?: Vector3): void {
     if (!this.alive || amount <= 0) return;
     this.hp = Math.max(0, this.hp - amount);
@@ -232,10 +274,12 @@ export class PlayerSystem implements System {
 
   resetAll(): void {
     const spawn = this.pickSpawn();
-    this.hp = MAX_HP;
+    this.applyLoadout(this.loadout);
+    this.hp = this.maxHp;
     this.alive = true;
     this.deathT = 0;
-    this.handle.hp = MAX_HP;
+    this.handle.hp = this.maxHp;
+    this.handle.maxHp = this.maxHp;
     this.handle.alive = true;
     this.crouched = false;
     this.handle.crouched = false;
@@ -276,7 +320,7 @@ export class PlayerSystem implements System {
     this.sprinting = sprintHeld && this.horizSpeed > 1.0 && !this.gear.busy;
     if (sprintHeld && this.crouched) this.sprinting = false;
 
-    let speed = this.crouched ? CROUCH : sprintHeld ? SPRINT : WALK;
+    let speed = (this.crouched ? CROUCH : sprintHeld ? SPRINT : WALK) * this.soldier.speedMult;
     if (!sprintHeld && this.weapons.ads > 0.5) speed *= ADS_MULT;
     if (az < 0) speed *= 0.85; // backpedal slower
     if (this.gear.busy) speed = 0;
@@ -325,7 +369,7 @@ export class PlayerSystem implements System {
       this.strideAcc += d;
       if (this.strideAcc >= stride) {
         this.strideAcc -= stride;
-        const radius = this.sprinting ? 12 : this.crouched ? 2 : 6;
+        const radius = (this.sprinting ? 12 : this.crouched ? 2 : 6) * this.soldier.stealthMult;
         this.game.events.emit('noise', { pos: this.body.position.clone(), radius, source: 'player', kind: 'footstep' });
       }
     } else {
@@ -443,9 +487,15 @@ export class PlayerSystem implements System {
   private leanClearance(side: number): number {
     const origin = this.tmp.copy(this.currFeet).setY(this.currFeet.y + this.eyeH);
     const right = this.tmp2.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(side);
-    const hit = this.game.physics.raycast(origin, right, LEAN_DIST + 0.2, { exclude: this.body.collider, filter: (_t, c) => !this.isOwnProjectile(c) });
-    if (!hit) return 1;
-    return MathUtils.clamp((hit.distance - 0.2) / LEAN_DIST, 0, 1);
+    const maxD = LEAN_DIST + 0.24;
+    let minHit = maxD;
+    const hit = this.game.physics.raycast(origin, right, maxD, { exclude: this.body.collider, filter: (_t, c) => !this.isOwnProjectile(c) });
+    if (hit) minHit = Math.min(minHit, hit.distance);
+    const end = origin.clone().addScaledVector(right, maxD);
+    const blocker = this.game.world.raycastBlockers(origin, end);
+    if (blocker) minHit = Math.min(minHit, blocker.distance);
+    if (minHit >= maxD) return 1;
+    return MathUtils.clamp((minHit - 0.22) / LEAN_DIST, 0, 1);
   }
 
   private updateEye(dt: number): void {
@@ -456,8 +506,18 @@ export class PlayerSystem implements System {
     const bobY = -Math.abs(Math.sin(this.stridePhase)) * 0.028 * bobAmp + 0.012 * bobAmp;
     const deathDrop = this.deathT * (this.eyeH - 0.35);
     const right = this.tmp.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    this.eye.copy(this.renderFeet).setY(this.renderFeet.y + this.eyeH + bobY + this.landDip - deathDrop - Math.abs(this.lean) * 0.05);
-    this.eye.addScaledVector(right, this.lean * LEAN_DIST);
+    const centerY = this.renderFeet.y + this.eyeH + bobY + this.landDip - deathDrop - Math.abs(this.lean) * 0.05;
+    this.eye.set(this.renderFeet.x, centerY, this.renderFeet.z);
+    if (Math.abs(this.lean) > 1e-4) {
+      const desired = this.tmp2.copy(this.eye).addScaledVector(right, this.lean * LEAN_DIST);
+      const blk = this.game.world.raycastBlockers(this.eye, desired);
+      if (blk) {
+        const safe = Math.max(0, blk.distance - 0.16);
+        this.eye.addScaledVector(right, Math.sign(this.lean) * safe);
+      } else {
+        this.eye.copy(desired);
+      }
+    }
   }
 
   private syncCamera(): void {
@@ -508,7 +568,7 @@ export class PlayerSystem implements System {
     const lit = MathUtils.clamp(0.22 + light * 0.35, 0.22, 1);
     const stance = this.crouched ? 0.55 : 1;
     const moving = this.horizSpeed > 0.2 ? (this.sprinting ? 1.15 : 1) : 0.8;
-    return MathUtils.clamp(lit * stance * moving, 0.05, 1);
+    return MathUtils.clamp(lit * stance * moving * this.soldier.stealthMult, 0.05, 1);
   }
 
   // ------------------------------------------------------------------ post FX (vignette / bloom)

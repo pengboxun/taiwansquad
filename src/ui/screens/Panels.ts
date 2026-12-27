@@ -118,7 +118,8 @@ export const CONTROLS: [string, string, string][] = [
   ['R', '換彈', 'Reload'],
   ['1 / 2 / 滾輪', '切換武器', 'Switch weapon (1 / 2 / wheel)'],
   ['G', '切換裝備', 'Cycle gear'],
-  ['3 / 4 / 5', '閃光彈 / 破門炸藥 / 開鎖', 'Pick flashbang / breach / lockpick'],
+  ['3 / 4 / 5 / 6', '閃光彈 / 破門炸藥 / 開鎖 / 急救包', 'Flashbang / breach / lockpick / medkit'],
+  ['H', '快速使用急救包', 'Quick heal (use medkit)'],
   ['E', '開門・長按開鎖・解救人質', 'Open door · hold to lockpick · free hostage'],
   ['F', '安裝/引爆炸藥・投擲裝備', 'Plant / detonate breach · throw gear'],
   ['Esc / P', '暫停', 'Pause'],
@@ -138,8 +139,8 @@ export function buildControlsPanel(onBack: () => void): HTMLElement {
       'p',
       { class: 'tip' },
       bi(
-        '提示：消音手槍一槍擊殺不會驚動其他人；爆頭一擊斃命。保持安靜，善用閃光彈。',
-        'Tip: a one-shot kill with the silenced pistol alerts no one, and headshots kill instantly. Stay quiet; use flashbangs.',
+        '提示：滅音武器一擊斃命不會驚動敵人；破門炸藥可擊殺門後敵人（記得退後）；霰彈槍可近距離破門。',
+        'Tip: one-shot suppressed kills stay silent; breach charges kill hostiles behind the door (stand clear!); shotguns breach doors up close.',
       ),
     ),
   );

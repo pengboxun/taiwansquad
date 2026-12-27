@@ -10,6 +10,7 @@ export interface HudState {
   hp: number;
   maxHp: number;
   weapon: string;
+  soldierLabel: string;
   ammo: number | null;
   reserve: number | null;
   gear: Partial<Record<GearType, number>>;
@@ -78,6 +79,7 @@ export function readHud(game: Game): HudState {
     hp: num(raw?.hp, num(p?.hp, 100)),
     maxHp,
     weapon: typeof raw?.weaponLabel === 'string' ? raw.weaponLabel : typeof raw?.weapon === 'string' ? raw.weapon : '—',
+    soldierLabel: typeof raw?.soldierLabel === 'string' ? raw.soldierLabel : '',
     ammo: typeof raw?.ammo === 'number' ? raw.ammo : null,
     reserve: typeof raw?.reserve === 'number' ? raw.reserve : null,
     gear: (raw?.gear && typeof raw.gear === 'object' ? raw.gear : {}) as HudState['gear'],

@@ -18,7 +18,7 @@ export const ICONS: Record<string, string> = {
   leanR: svg('<path d="M9 5l6 7-6 7"/>'),
 };
 
-export const GEAR_ORDER = ['flashbang', 'breachCharge', 'lockpick', 'optiwand', 'zipties', 'medkit'] as const;
+export const GEAR_ORDER = ['flashbang', 'breachCharge', 'lockpick', 'medkit'] as const;
 
 export const GEAR_INFO: Record<string, { zh: string; en: string; key: string }> = {
   flashbang: { zh: '閃光彈', en: 'Flash', key: '3' },
@@ -26,5 +26,5 @@ export const GEAR_INFO: Record<string, { zh: string; en: string; key: string }> 
   lockpick: { zh: '開鎖工具', en: 'Pick', key: '5' },
   optiwand: { zh: '門縫鏡', en: 'Wand', key: '' },
   zipties: { zh: '束帶', en: 'Ties', key: '' },
-  medkit: { zh: '急救包', en: 'Med', key: '' },
+  medkit: { zh: '急救包', en: 'Med', key: '6' },
 };

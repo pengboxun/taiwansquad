@@ -343,7 +343,9 @@ export class AISystem implements System {
       e.eye(head);
       const d = head.distanceTo(pos);
       if (d > radius) continue;
-      const eff = this.game.world.raycastLOS(at, head) ? radius : radius * 0.5;
+      const sameFloor = Math.abs(head.y - pos.y) < 2.3;
+      const los = this.game.world.raycastLOS(at, head);
+      const eff = los ? radius : sameFloor ? radius * 0.52 : radius * 0.32;
       if (d > eff) continue;
       if (e.state === 'sleeping' && radius < 4) continue; // heavy sleeper
       if (kind === 'voice') {
@@ -420,6 +422,16 @@ export class AISystem implements System {
   }
 
   private onGear({ type, pos }: GameEvents['gearUsed']) {
+    if (type === 'breachCharge' && pos) {
+      const src = pos.clone().setY(pos.y + 0.15);
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        const head = e.eye(new Vector3());
+        const d = head.distanceTo(src);
+        if (d <= 7.0 && this.game.world.raycastLOS(src, head)) e.stun(3.5);
+      }
+      return;
+    }
     if (type !== 'flashbang') return;
     const p = this.game.world.player;
     const at = pos?.clone() ?? (p ? p.getEyePos(new Vector3()).add(p.getLookDir?.(new Vector3()).multiplyScalar(4) ?? new Vector3()) : null);
@@ -495,28 +507,47 @@ export class AISystem implements System {
     return chest;
   }
 
-  /** A nav node with sight on `lk`, preferring partial cover (low LOS blocked). */
+  /** A nav node with sight on `lk`, preferring partial cover, flanking angles, or hard cover when wounded. */
   pickCover(e: Enemy, lk: Vector3): Vector3 | null {
     const w = this.game.world;
     const target = _c.set(lk.x, lk.y + 1.4, lk.z);
+    const wounded = e.hp < 50;
     let best: Vector3 | null = null;
     let bestScore = -Infinity;
     let checks = 0;
-    const others = this.enemies.filter((o) => o !== e && o.alive).map((o) => o.pos);
+    const allies = this.enemies.filter((o) => o !== e && o.alive);
     const nodes = this.nav.nodes
-      .filter((n) => Math.abs(n.y - e.pos.y) < 1.0 && n.distanceTo(e.pos) < 12)
+      .filter((n) => Math.abs(n.y - e.pos.y) < 1.0 && n.distanceTo(e.pos) < 14)
       .sort(() => Math.random() - 0.5);
     for (const n of nodes) {
-      if (checks++ > 24) break;
+      if (checks++ > 32) break;
       const dl = n.distanceTo(lk);
-      if (dl < 4 || dl > 22) continue;
+      if (dl < 3.5 || dl > 22) continue;
       _a.set(n.x, n.y + 1.55, n.z);
-      if (!w.raycastLOS(_a, target)) continue;
-      let score = -0.25 * n.distanceTo(e.pos) + Math.random() * 1.5;
+      const hasHighLos = w.raycastLOS(_a, target);
+      if (!wounded && !hasHighLos) continue;
+      let score = -0.22 * n.distanceTo(e.pos) + Math.random() * 1.2;
+      // Sweet spot engagement range (6–13 m)
+      score -= Math.abs(dl - 9) * 0.18;
+      // Partial cover bonus (can shoot over, waist protected)
       _a.y = n.y + 0.9;
       _b.set(lk.x, lk.y + 1.0, lk.z);
-      if (!w.raycastLOS(_a, _b)) score += 3;
-      if (others.some((o) => o.distanceTo(n) < 1.5)) score -= 3;
+      const hasLowLos = w.raycastLOS(_a, _b);
+      if (hasHighLos && !hasLowLos) score += 3.5;
+      // Wounded enemies prefer breaking LOS behind hard cover
+      if (wounded && !hasHighLos) score += 4.0;
+      // Flanking & spread-out bonus relative to squadmates
+      for (const ally of allies) {
+        if (ally.pos.distanceTo(n) < 2.0) score -= 3.5;
+        else if (ally.hostile && Math.abs(ally.pos.y - n.y) < 1.5) {
+          const ax = ally.pos.x - lk.x, az = ally.pos.z - lk.z;
+          const nx = n.x - lk.x, nz = n.z - lk.z;
+          const al = Math.hypot(ax, az) || 1, nl = Math.hypot(nx, nz) || 1;
+          const dot = (ax * nx + az * nz) / (al * nl);
+          // Reward perpendicular/flanking angles (dot near 0 or negative)
+          if (dot < 0.35) score += 1.6;
+        }
+      }
       if (score > bestScore) (bestScore = score), (best = n);
     }
     if (best) return best.clone();
@@ -548,6 +579,9 @@ export class AISystem implements System {
   fireShot(e: Enemy, target: Vector3, spreadDeg: number, damage = TUNING.damage) {
     const game = this.game;
     const origin = e.eye(new Vector3());
+    const chest = new Vector3(e.pos.x, e.pos.y + 1.25, e.pos.z);
+    // Never allow shooting from a head/muzzle position that has clipped past a wall.
+    if (!game.world.raycastLOS(chest, origin)) return;
     const dir = new Vector3().subVectors(target, origin).normalize();
     // random direction in cone
     const s = Math.tan((spreadDeg * Math.PI) / 180) * Math.sqrt(Math.random());
@@ -562,6 +596,14 @@ export class AISystem implements System {
     const hit = game.physics.raycast(origin, dir, 90, {
       filter: (tag, c) => !(tag && tag.kind === 'enemy' && tag.id === e.id) && !e.owns(c),
     });
+    const endPt = hit ? hit.point : origin.clone().addScaledVector(dir, 90);
+    const wallHit = game.world.raycastBlockers(origin, endPt);
+    if (wallHit && (!hit || wallHit.distance < hit.distance - 0.02)) {
+      e.showTracer(wallHit.point);
+      this.log(`hit ${e.id}→world`);
+      game.events.emit('hit', { target: { kind: 'world', object: wallHit.object }, damage: 0, point: wallHit.point.clone(), normal: dir.clone().negate(), shooter: e.id });
+      return;
+    }
     if (!hit) {
       e.showTracer(origin.clone().addScaledVector(dir, 60));
       return;

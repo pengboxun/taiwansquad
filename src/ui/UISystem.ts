@@ -140,7 +140,7 @@ export class UISystem implements System {
           btn('設定', 'Settings', () => this.openSheet('settings')),
           btn('操作說明', 'Controls', () => this.openSheet('controls')),
         ),
-        h('p', { class: 'menu-foot', text: 'v0.1 · M1 · 單人行動 SOLO OPERATOR · 一名人質 ONE HOSTAGE' }),
+        h('p', { class: 'menu-foot', text: 'v0.2 · 4 OPERATORS · 7 WEAPONS · CUSTOM LOADOUTS' }),
       ),
     );
   }
@@ -309,6 +309,7 @@ export class UISystem implements System {
     this.hud.el.classList.toggle('dim', state === 'paused');
     this.root.dataset.state = state;
     if (state === 'briefing') this.briefing.show();
+    else this.briefing.hide();
     if (state === 'won' || state === 'lost') this.renderEnd(state === 'won');
     if (state === 'playing') this.openSheet('none');
   }

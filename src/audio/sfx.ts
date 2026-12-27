@@ -66,6 +66,43 @@ export function dryFire(e: E, out: AudioNode, t: number) {
   e.noise(out, t, { dur: 0.01, gain: 0.2, type: 'bandpass', freq: 2800, q: 5 });
 }
 
+/** 12-gauge shotgun: booming chest-punching blast + pump rack clack. */
+export function shotgun(e: E, out: AudioNode, t: number) {
+  const drive = e.drive(out, 1.45);
+  e.noise(drive, t, { dur: 0.045, gain: 1.25, type: 'highpass', freq: 1400, q: 0.5 });
+  e.noise(drive, t, { dur: 0.26, gain: 1.2, type: 'lowpass', freq: 2600, freqEnd: 240, q: 0.7 });
+  e.tone(drive, t, { f: 98, fEnd: 30, dur: 0.22, gain: 1.15, sweep: 0.14 });
+  e.noise(out, t + 0.03, { dur: 1.15, gain: 0.3, type: 'lowpass', freq: 340, freqEnd: 95, buf: e.brown, attack: 0.02 });
+  // pump rack chick-clack
+  e.noise(out, t + 0.32, { dur: 0.03, gain: 0.22, type: 'bandpass', freq: 2100, q: 3 });
+  e.noise(out, t + 0.44, { dur: 0.032, gain: 0.26, type: 'bandpass', freq: 2900, q: 3.5 });
+}
+
+/** Precision DMR 7.62/5.56 match: crisp sharp crack + authoritative low boom. */
+export function dmr(e: E, out: AudioNode, t: number) {
+  const drive = e.drive(out, 1.35);
+  e.noise(drive, t, { dur: 0.035, gain: 1.2, type: 'highpass', freq: 2500, q: 0.6 });
+  e.noise(drive, t, { dur: 0.19, gain: 1.05, type: 'lowpass', freq: 3400, freqEnd: 310, q: 0.85 });
+  e.tone(drive, t, { f: 112, fEnd: 36, dur: 0.18, gain: 1.05, sweep: 0.11 });
+  e.noise(out, t + 0.09, { dur: 0.25, gain: 0.26, type: 'bandpass', freq: 820, q: 0.6 });
+}
+
+/** Heavy .50 pistol: deep metallic cannon crack. */
+export function heavyPistol(e: E, out: AudioNode, t: number) {
+  const drive = e.drive(out, 1.3);
+  e.noise(drive, t, { dur: 0.032, gain: 1.1, type: 'highpass', freq: 1900 });
+  e.noise(drive, t, { dur: 0.17, gain: 1.05, type: 'lowpass', freq: 2900, freqEnd: 340 });
+  e.tone(drive, t, { f: 135, fEnd: 44, dur: 0.15, gain: 1.0, sweep: 0.09 });
+  e.noise(out, t + 0.04, { dur: 0.018, gain: 0.24, type: 'bandpass', freq: 3100, q: 3.5 });
+}
+
+/** Suppressed SMG: rapid airy mechanical thup. */
+export function suppressedSmg(e: E, out: AudioNode, t: number) {
+  e.noise(out, t, { dur: 0.038, gain: 0.42, type: 'bandpass', freq: 1100, q: 1.0 });
+  e.tone(out, t, { f: 195, fEnd: 78, dur: 0.055, gain: 0.52 });
+  e.noise(out, t + 0.012, { dur: 0.012, gain: 0.28, type: 'bandpass', freq: 3100, q: 4 });
+}
+
 // ---------------------------------------------------------------- impacts
 
 export function fleshHit(e: E, out: AudioNode, t: number, head = false) {

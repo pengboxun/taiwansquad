@@ -11,14 +11,14 @@ import { buildBreachCharge, buildFlashbang } from './WeaponModels';
 import type { Effects } from './Effects';
 import type { PlayerSystem } from './PlayerSystem';
 
-export const GEAR_CYCLE: GearType[] = ['flashbang', 'breachCharge', 'lockpick'];
+export const GEAR_CYCLE: GearType[] = ['flashbang', 'breachCharge', 'lockpick', 'medkit'];
 export const GEAR_START: Record<GearType, number> = {
   flashbang: 2,
   breachCharge: 1,
   lockpick: 1, // tool, not consumed
   optiwand: 0,
   zipties: 0,
-  medkit: 0,
+  medkit: 1,
 };
 const GEAR_LABEL: Record<GearType, string> = {
   flashbang: '閃光彈 Flashbang',
@@ -30,7 +30,7 @@ const GEAR_LABEL: Record<GearType, string> = {
 };
 
 const FUSE = 1.5;
-const LOCKPICK_TIME = 4;
+const DEFAULT_LOCKPICK_TIME = 4;
 const BREACH_AUTO = 3;
 const DOOR_RANGE = 1.6;
 // Collision groups: player capsule in bit 2, thrown gear in bit 1 and never collides with the player.
@@ -53,6 +53,8 @@ interface Planted {
 }
 
 export class Gear {
+  private startCounts: Record<GearType, number> = { ...GEAR_START };
+  lockpickTime = DEFAULT_LOCKPICK_TIME;
   counts: Record<GearType, number> = { ...GEAR_START };
   selected: GearType = 'flashbang';
   private grenades: Grenade[] = [];
@@ -69,6 +71,17 @@ export class Gear {
 
   constructor(private game: Game, private player: PlayerSystem, private fx: Effects) {}
 
+  setLoadout(counts: Partial<Record<GearType, number>>, lockpickTime = DEFAULT_LOCKPICK_TIME): void {
+    this.startCounts = {
+      ...GEAR_START,
+      flashbang: counts.flashbang ?? GEAR_START.flashbang,
+      breachCharge: counts.breachCharge ?? GEAR_START.breachCharge,
+      medkit: counts.medkit ?? GEAR_START.medkit,
+      lockpick: 1,
+    };
+    this.lockpickTime = lockpickTime;
+  }
+
   get busy(): boolean {
     return this.pick !== null;
   }
@@ -79,8 +92,8 @@ export class Gear {
   }
 
   reset(): void {
-    this.counts = { ...GEAR_START };
-    this.selected = 'flashbang';
+    this.counts = { ...this.startCounts };
+    this.selected = this.counts.flashbang > 0 ? 'flashbang' : this.counts.breachCharge > 0 ? 'breachCharge' : 'lockpick';
     for (const g of this.grenades) this.removeGrenade(g);
     this.grenades = [];
     if (this.planted) this.planted.mesh.removeFromParent();
@@ -170,6 +183,8 @@ export class Gear {
     if (input.pressed('Digit3')) this.select('flashbang');
     if (input.pressed('Digit4')) this.select('breachCharge');
     if (input.pressed('Digit5')) this.select('lockpick');
+    if (input.pressed('Digit6')) this.select('medkit');
+    if (input.pressed('KeyH')) this.useMedkit();
 
     if (input.released('KeyE')) this.eConsumed = false;
 
@@ -182,11 +197,11 @@ export class Gear {
         if (!pk.door.isOpen) this.game.events.emit('toast', { text: '撬鎖中斷 Lockpick interrupted', seconds: 1 });
       } else {
         pk.t += dt;
-        if (pk.t >= LOCKPICK_TIME) {
+        if (pk.t >= this.lockpickTime) {
           this.pick = null;
           pk.door.open('lockpick');
         } else {
-          const pct = Math.floor((pk.t / LOCKPICK_TIME) * 20) * 5;
+          const pct = Math.floor((pk.t / this.lockpickTime) * 20) * 5;
           this.setPrompt(`[Hold ${pk.key === 'KeyF' ? 'F' : 'E'}] 撬鎖中 Lockpicking… ${pct}%`);
           return;
         }
@@ -230,11 +245,11 @@ export class Gear {
 
     // --- prompt -------------------------------------------------------------
     let text: string | null = null;
-    if (this.planted) text = '[F] 引爆 Detonate';
+    if (this.planted) text = '[F] 引爆 Detonate (退後 Stand clear!)';
     else if (door) {
       const parts: string[] = [];
       if (eAction === 'open') parts.push('[E] 開門 Open door');
-      if (eAction === 'lockpick') parts.push('[Hold E] 撬鎖 Lockpick (4s)');
+      if (eAction === 'lockpick') parts.push(`[Hold E] 撬鎖 Lockpick (${this.lockpickTime.toFixed(1)}s)`);
       if (canBreach) parts.push('[F] 安裝炸藥 Plant breach');
       if (!parts.length) parts.push(door.locked ? '上鎖 Locked' : '');
       text = parts.join('  ·  ') || null;
@@ -259,9 +274,29 @@ export class Gear {
       case 'lockpick':
         this.game.events.emit('toast', { text: '需要上鎖的門 Need a locked door', seconds: 1.2 });
         break;
+      case 'medkit':
+        this.useMedkit();
+        break;
       default:
         break;
     }
+  }
+
+  useMedkit(): boolean {
+    if (this.counts.medkit <= 0) {
+      this.game.events.emit('toast', { text: '沒有急救包 No medkits left', seconds: 1.2 });
+      return false;
+    }
+    if (this.player.hp >= this.player.maxHp) {
+      this.game.events.emit('toast', { text: '生命值已滿 Already at full health', seconds: 1.1 });
+      return false;
+    }
+    this.counts.medkit--;
+    this.player.heal(55);
+    this.player.weapons.throwT = 0;
+    this.game.events.emit('gearUsed', { type: 'medkit', pos: this.player.pos.clone() });
+    this.game.events.emit('toast', { text: `急救完成 Healed (+55 HP)`, seconds: 1.5 });
+    return true;
   }
 
   // ---------------------------------------------------------------- flashbang
@@ -367,37 +402,78 @@ export class Gear {
     pl.mesh.removeFromParent();
     const pos = pl.mesh.position.clone();
     pl.door.open('breach');
-    this.fx.explosionLight(pos, 600, 0.45, 0xffc27a);
-    this.fx.sparksAt(pos, pl.side.clone().negate(), 40);
-    this.fx.sparksAt(pos, pl.side, 20);
+    this.fx.explosionLight(pos, 900, 0.55, 0xffb866);
+    this.fx.sparksAt(pos, pl.side.clone().negate(), 56);
+    this.fx.sparksAt(pos, pl.side, 28);
     this.game.events.emit('gearUsed', { type: 'breachCharge', pos: pos.clone() });
 
-    // casualties on the far side within 3 m
+    // Directional lethal blast: devastating cone on the far side of the door,
+    // plus close-range overpressure on the near side. Blocked by solid walls.
     const dp = pl.door.pos;
-    const farSide = (v: Vector3) => (v.x - dp.x) * pl.side.x + (v.z - dp.z) * pl.side.z < 0;
-    const within = (v: Vector3) => Math.hypot(v.x - dp.x, v.z - dp.z) < 3 && Math.abs(v.y - dp.y) < 2.5;
+    const farOrigin = dp.clone().addScaledVector(pl.side, -0.25).setY(dp.y + 0.15);
+    const nearOrigin = dp.clone().addScaledVector(pl.side, 0.25).setY(dp.y + 0.15);
+    const farSide = (v: Vector3) => (v.x - dp.x) * pl.side.x + (v.z - dp.z) * pl.side.z < 0.15;
+    let breachKills = 0;
+
     for (const e of this.game.world.enemies.values()) {
-      if (!e.alive || !within(e.pos) || !farSide(e.pos)) continue;
+      if (!e.alive || Math.abs(e.pos.y - (dp.y - 1.0)) > 2.6) continue;
       const d = Math.hypot(e.pos.x - dp.x, e.pos.z - dp.z);
+      const isFar = farSide(e.pos);
+      const maxR = isFar ? 5.2 : 2.2;
+      if (d > maxR) continue;
+      const chest = e.pos.clone().setY(e.pos.y + 1.15);
+      const origin = isFar ? farOrigin : nearOrigin;
+      if (!this.game.world.raycastLOS(origin, chest)) continue;
+      // Guaranteed kill within ~3.5m on far side (185 -> 55), lethal close on near side (130 -> 40)
+      const damage = isFar
+        ? Math.round(MathUtils.lerp(185, 55, d / maxR))
+        : Math.round(MathUtils.lerp(130, 40, d / maxR));
+      const wasAlive = e.alive;
       this.game.events.emit('hit', {
         target: { kind: 'enemy', id: e.id, part: 'body' },
-        damage: Math.round(MathUtils.lerp(90, 35, d / 3)),
-        point: e.pos.clone().setY(e.pos.y + 1.2),
+        damage,
+        point: chest,
         shooter: 'player',
       });
+      if (wasAlive && !e.alive) breachKills++;
     }
+    if (breachKills > 0) {
+      this.game.events.emit('toast', {
+        text: `爆破擊殺 ×${breachKills} Breach kill${breachKills > 1 ? 's' : ''}`,
+        seconds: 2.2,
+      });
+    }
+
+    // Hostage can also be injured if right behind a breached door
+    const h = this.game.world.hostage;
+    if (h && h.state !== 'dead' && Math.abs(h.pos.y - (dp.y - 1.0)) <= 2.6) {
+      const hd = Math.hypot(h.pos.x - dp.x, h.pos.z - dp.z);
+      if (hd < 3.5 && farSide(h.pos)) {
+        const hc = h.pos.clone().setY(h.pos.y + 1.0);
+        if (this.game.world.raycastLOS(farOrigin, hc)) {
+          this.game.events.emit('hit', { target: { kind: 'hostage' }, damage: Math.round(MathUtils.lerp(140, 40, hd / 3.5)), point: hc, shooter: 'player' });
+        }
+      }
+    }
+
+    // Player blast damage (stay clear of the blast!)
     const p = this.player;
-    if (p.alive && within(p.pos) && farSide(p.pos)) {
+    if (p.alive && Math.abs(p.pos.y - (dp.y - 1.0)) <= 2.6) {
       const d = Math.hypot(p.pos.x - dp.x, p.pos.z - dp.z);
-      this.game.events.emit('hit', { target: { kind: 'player' }, damage: Math.round(MathUtils.lerp(90, 35, d / 3)), point: p.pos.clone(), shooter: 'player' });
+      const isFar = farSide(p.pos);
+      if (isFar && d < 4.5 && this.game.world.raycastLOS(farOrigin, p.eye)) {
+        this.game.events.emit('hit', { target: { kind: 'player' }, damage: Math.round(MathUtils.lerp(130, 35, d / 4.5)), point: p.pos.clone(), shooter: 'player' });
+      } else if (!isFar && d < 1.5 && this.game.world.raycastLOS(nearOrigin, p.eye)) {
+        this.game.events.emit('hit', { target: { kind: 'player' }, damage: Math.round(MathUtils.lerp(55, 18, d / 1.5)), point: p.pos.clone(), shooter: 'player' });
+      }
     }
     const pd = p.pos.distanceTo(dp);
-    if (pd < 8) p.shake(0.8 * (1 - pd / 8));
+    if (pd < 10) p.shake(1.1 * (1 - pd / 10));
   }
 
   /** HUD helper: 0..1 lockpick progress or null. */
   get pickProgress(): number | null {
-    return this.pick ? this.pick.t / LOCKPICK_TIME : null;
+    return this.pick ? this.pick.t / this.lockpickTime : null;
   }
 
   dispose(): void {

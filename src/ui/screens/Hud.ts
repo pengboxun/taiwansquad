@@ -28,6 +28,9 @@ export class Hud {
   private hpNum!: HTMLElement;
   private hpBar!: HTMLElement;
   private hpBlock!: HTMLElement;
+  private soldierTag!: HTMLElement;
+  private hostilesPill!: HTMLElement;
+  private hostilesNum!: HTMLElement;
   private stanceIcon!: HTMLElement;
   private leanL!: HTMLElement;
   private leanR!: HTMLElement;
@@ -78,6 +81,10 @@ export class Hud {
     this.objText = h('span', { class: 'obj-text', text: DEFAULT_OBJECTIVE });
     this.objective = h('div', { class: 'hud-obj' }, h('span', { class: 'obj-k', text: '目標 OBJECTIVE' }), h('div', { class: 'obj-line' }, h('i', { class: 'obj-box' }), this.objText));
 
+    // top-right hostiles remaining pill
+    this.hostilesNum = h('b', { text: '—' });
+    this.hostilesPill = h('div', { class: 'hud-hostiles-pill' }, h('span', { text: '敵方 HOSTILES' }), this.hostilesNum);
+
     // alarm
     this.alarmTime = h('div', { class: 'alarm-time', text: '--:--' });
     this.alarmSub = h('div', { class: 'alarm-sub', text: '人質處決倒數 · EXECUTION IN' });
@@ -107,13 +114,14 @@ export class Hud {
     // bottom-left vitals
     this.hpNum = h('b', { class: 'hp-num', text: '100' });
     this.hpBar = h('div', { class: 'hp-bar' }, ...Array.from({ length: 20 }, () => h('i')));
+    this.soldierTag = h('span', { class: 'hud-soldier-tag', text: '' });
     this.stanceIcon = h('span', { class: 'stance', html: ICONS.stand });
     this.leanL = h('span', { class: 'lean l', html: ICONS.leanL });
     this.leanR = h('span', { class: 'lean r', html: ICONS.leanR });
     this.hpBlock = h(
       'div',
       { class: 'hud-vitals glass' },
-      h('div', { class: 'vit-top' }, h('span', { class: 'lbl', text: '生命 HEALTH' }), h('span', { class: 'posture' }, this.leanL, this.stanceIcon, this.leanR)),
+      h('div', { class: 'vit-top' }, h('span', { class: 'lbl' }, '生命 HEALTH', this.soldierTag), h('span', { class: 'posture' }, this.leanL, this.stanceIcon, this.leanR)),
       h('div', { class: 'vit-main' }, this.hpNum, this.hpBar),
     );
 
@@ -145,6 +153,7 @@ export class Hud {
       this.crosshair,
       this.hitmarker,
       this.objective,
+      this.hostilesPill,
       this.alarm,
       this.toasts,
       this.prompt,
@@ -326,6 +335,14 @@ export class Hud {
     const st = readHud(game);
     this.renderVitals(st);
     this.renderWeapon(st);
+    if (st.soldierLabel && this.soldierTag.textContent !== st.soldierLabel) this.soldierTag.textContent = st.soldierLabel;
+    const totalEnemies = game.world.enemies.size;
+    if (totalEnemies > 0) {
+      let alive = 0;
+      for (const e of game.world.enemies.values()) if (e.alive) alive++;
+      const txt = `${alive}/${totalEnemies}`;
+      if (this.hostilesNum.textContent !== txt) this.hostilesNum.textContent = txt;
+    }
 
     // crosshair
     let moving = 0, sprint = false, aim = false;

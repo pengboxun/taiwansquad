@@ -125,6 +125,8 @@ export class Enemy {
   private aimTime = 0;
   private burstLeft = 0;
   private nextShotT = 0;
+  private magAmmo = 24;
+  private reloadT = 0;
   private coverPos: Vector3 | null = null;
   private coverT = 0;
   stunT = 0;
@@ -504,7 +506,8 @@ export class Enemy {
     }
     if (this.state === 'sleeping') this.sit = 0.6;
     this.enterCombat();
-    this.reaction = Math.max(this.reaction, 0.5);
+    this.coverT = 0; // immediately seek cover or reposition when hit
+    this.reaction = Math.max(this.reaction, 0.45);
     if (from) this.desiredYaw = yawTo(from.x - this.pos.x, from.z - this.pos.z);
     return false;
   }
@@ -740,11 +743,20 @@ export class Enemy {
         this.aimAtHostage = true;
       }
     }
+    // Enemy reloading window (ducks behind cover for 1.8s every 24 rounds)
+    if (this.reloadT > 0) {
+      this.reloadT -= dt;
+      this.burstLeft = 0;
+      this.crouchTarget = 0.85;
+      if (this.reloadT <= 0) this.magAmmo = 24;
+    }
     if (target) {
       this.aimPt.copy(target);
       this.aimPtValid = true;
       this.desiredYaw = yawTo(target.x - this.pos.x, target.z - this.pos.z);
-      if (this.reaction > 0) this.reaction -= dt;
+      if (this.reloadT > 0) {
+        /* reloading */
+      } else if (this.reaction > 0) this.reaction -= dt;
       else this.fireLogic(target, now, sees);
     } else {
       this.burstLeft = 0;
@@ -774,21 +786,27 @@ export class Enemy {
     }
     if (this.coverT <= 0 || (!sees && sinceSeen > 1.5 && this.coverPos && this.pos.distanceTo(this.coverPos) < 0.6)) {
       this.coverPos = this.ai.pickCover(this, lk);
-      this.coverT = rand(4.5, 8);
+      this.coverT = rand(4.0, 7.5);
     }
     if (this.coverPos && _v.subVectors(this.coverPos, this.pos).setY(0).length() > 0.5) {
       this.crouchTarget = 0;
       return { wantMove: this.coverPos, speed: TUNING.reposition };
     }
-    // Holding position: peek by alternating crouch.
-    this.crouchTarget = Math.sin(now * 0.7 + this.id.length) > 0.3 ? 0.55 : 0;
+    // Holding position: peek by alternating crouch (stays crouched while reloading).
+    if (this.reloadT <= 0) this.crouchTarget = Math.sin(now * 0.7 + this.id.length) > 0.3 ? 0.55 : 0;
     return { wantMove: null, speed: 0 };
   }
 
   private fireLogic(target: Vector3, now: number, atPlayer: boolean) {
     // Need to be roughly facing the target first.
     if (Math.abs(angleWrap(this.desiredYaw - this.yaw)) > 0.35) return;
-    if (now < this.nextShotT) return;
+    if (now < this.nextShotT || this.reloadT > 0) return;
+    if (this.magAmmo <= 0) {
+      this.reloadT = 1.8;
+      this.burstLeft = 0;
+      this.coverT = 0;
+      return;
+    }
     if (this.burstLeft <= 0) {
       this.burstLeft = Math.floor(rand(TUNING.burstMin, TUNING.burstMax + 1));
     }
@@ -798,6 +816,11 @@ export class Enemy {
     if (this.aimAtHostage) spread *= 1.6;
     const p = this.ai.game.world.player;
     if (atPlayer && p?.crouched) spread *= 0.9;
+    // Verify live LOS right before firing so enemies never shoot into a wall between perception ticks.
+    if (!this.ai.game.world.raycastLOS(this.eye(_v), target)) {
+      this.burstLeft = 0;
+      return;
+    }
     if (this.ai.friendInLine(this, target)) {
       // Don't shoot through a teammate: shuffle sideways instead.
       this.burstLeft = 0;
@@ -806,6 +829,7 @@ export class Enemy {
       return;
     }
     this.ai.fireShot(this, target, spread);
+    this.magAmmo--;
     this.flashT = 0.05;
     this.burstLeft--;
     this.nextShotT = now + (this.burstLeft > 0 ? TUNING.rpmInterval : rand(TUNING.burstPauseMin, TUNING.burstPauseMax));

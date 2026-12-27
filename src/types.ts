@@ -140,6 +140,15 @@ export interface GameEvents {
   interactPrompt: { text: string | null };
   /** Player picked an entry point in briefing. */
   entrySelected: { entry: EntryId };
+  /** Player updated soldier or weapon/gear loadout in briefing. */
+  loadoutChanged: {
+    soldier: string;
+    primary: string;
+    secondary: string;
+    flashbang: number;
+    breachCharge: number;
+    medkit: number;
+  };
 }
 
 export type GameEventName = keyof GameEvents;
