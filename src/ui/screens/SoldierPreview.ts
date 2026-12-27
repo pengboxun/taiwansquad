@@ -1,8 +1,9 @@
 /**
- * Live 3D Soldier Turntable Preview for the Briefing Loadout screen.
+ * Live 3D Soldier + Weapon Showcase Preview for the Briefing Loadout screen.
  * Loads GitHub glTF/GLB soldier models (soldier.glb / operator.glb) via
- * game.assets, plays their Idle clip, applies unit color tinting, and
- * supports smooth auto-rotation + drag-to-orbit.
+ * game.assets, plays their Idle clip, applies unit color tinting, and renders
+ * the currently selected 3D firearm (with FP hands stripped) right in the
+ * foreground showcase — including live spinning barrels for the M134 Minigun.
  */
 import {
   ACESFilmicToneMapping,
@@ -26,52 +27,64 @@ import {
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Game } from '../../core/Game';
 import type { SoldierDef } from '../../player/Loadout';
+import { WEAPONS, type WeaponId } from '../../player/Weapons';
 
 export class SoldierPreview {
   readonly canvas: HTMLCanvasElement;
   private renderer: WebGLRenderer | null = null;
   private scene = new Scene();
-  private camera = new PerspectiveCamera(34, 0.78, 0.1, 20);
+  private camera = new PerspectiveCamera(35, 0.78, 0.1, 20);
   private stage = new Group();
+  private weaponPivot = new Group();
   private rimLight: PointLight;
   private currentModel: Object3D | null = null;
+  private currentWeapon: Object3D | null = null;
+  private weaponSpinner: Object3D | null = null;
   private mixer: AnimationMixer | null = null;
   private raf = 0;
   private lastT = 0;
+  private elapsed = 0;
   private active = false;
   private dragging = false;
   private lastX = 0;
-  private yaw = 0.28;
+  private yaw = 0.25;
   private loadSeq = 0;
+  private activeSoldierId: string | null = null;
+  private activeWeaponId: WeaponId | null = null;
 
   constructor(private game: Game) {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'soldier-canvas';
 
-    this.camera.position.set(0, 1.08, 2.75);
+    this.camera.position.set(0, 1.08, 2.95);
     this.camera.lookAt(0, 0.96, 0);
 
-    // Subtle dark tactical plinth
+    // Subtle dark tactical plinth for the soldier
     const plinth = new Mesh(
       new CylinderGeometry(0.68, 0.74, 0.08, 36),
       new MeshStandardMaterial({ color: 0x161c24, roughness: 0.72, metalness: 0.35 }),
     );
     plinth.position.y = -0.04;
     this.stage.add(plinth);
+    this.stage.position.set(0, 0.06, -0.18);
     this.scene.add(this.stage);
 
+    // Dedicated foreground 3D weapon showcase pivot (clearly visible in front/lower-center)
+    this.weaponPivot.position.set(0, 0.44, 1.05);
+    this.scene.add(this.weaponPivot);
+
     // 3-point tactical studio lighting
-    this.scene.add(new AmbientLight(0x8fa8c8, 0.9));
-    const key = new DirectionalLight(0xeef4ff, 2.1);
-    key.position.set(2.2, 3.2, 2.6);
+    this.scene.add(new AmbientLight(0x9bb2cf, 1.05));
+    const key = new DirectionalLight(0xf2f6ff, 2.3);
+    key.position.set(2.2, 3.2, 2.8);
     this.scene.add(key);
 
-    const fill = new DirectionalLight(0x557799, 1.0);
-    fill.position.set(-2.5, 1.8, 1.2);
+    const fill = new DirectionalLight(0x6382a3, 1.15);
+    fill.position.set(-2.5, 1.8, 1.4);
     this.scene.add(fill);
 
-    this.rimLight = new PointLight(0x5fa4e6, 6, 6, 1.6);
-    this.rimLight.position.set(-1.1, 1.9, -1.5);
+    this.rimLight = new PointLight(0x5fa4e6, 7, 7, 1.6);
+    this.rimLight.position.set(-1.1, 1.9, -1.4);
     this.scene.add(this.rimLight);
 
     // Drag to orbit
@@ -96,7 +109,7 @@ export class SoldierPreview {
       const r = new WebGLRenderer({ canvas: this.canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
       r.outputColorSpace = SRGBColorSpace;
       r.toneMapping = ACESFilmicToneMapping;
-      r.toneMappingExposure = 1.15;
+      r.toneMappingExposure = 1.18;
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer = r;
       this.resize();
@@ -117,8 +130,10 @@ export class SoldierPreview {
   }
 
   async setSoldier(soldier: SoldierDef): Promise<void> {
-    const seq = ++this.loadSeq;
     this.rimLight.color.set(soldier.accentColor);
+    if (this.activeSoldierId === soldier.id && this.currentModel) return;
+    this.activeSoldierId = soldier.id;
+    const seq = ++this.loadSeq;
     try {
       const gltf = await this.game.assets.gltf(soldier.modelUrl);
       if (seq !== this.loadSeq) return;
@@ -130,23 +145,24 @@ export class SoldierPreview {
       this.mixer = null;
 
       const root = cloneSkinned(gltf.scene);
-      // Normalize scale to ~1.78 m tall and stand feet at y = 0
+      // Hide any built-in enemy rifle inside operator.glb so it doesn't clash with the chosen weapon
+      root.traverse((obj) => {
+        if (/rifle|gun|weapon/i.test(obj.name)) obj.visible = false;
+      });
       root.updateMatrixWorld(true);
       const box = new Box3().setFromObject(root);
       const size = box.getSize(new Vector3());
-      const scale = size.y > 0.05 ? 1.78 / size.y : 1;
+      const scale = size.y > 0.05 ? 1.76 / size.y : 1;
       root.scale.setScalar(scale);
       root.updateMatrixWorld(true);
       const box2 = new Box3().setFromObject(root);
       const center = box2.getCenter(new Vector3());
       root.position.set(-center.x, -box2.min.y, -center.z);
 
-      // Face camera (+Z): operator.glb faces -Z while Soldier.glb faces -Z too
       const wrapper = new Group();
       wrapper.add(root);
       wrapper.rotation.y = Math.PI;
 
-      // Apply subtle unit tint so each operator has distinct gear look
       const tint = new Color(soldier.previewTint);
       root.traverse((obj) => {
         const m = obj as Mesh;
@@ -157,7 +173,7 @@ export class SoldierPreview {
           if ((c as MeshStandardMaterial).isMeshStandardMaterial) {
             const sm = c as MeshStandardMaterial;
             sm.color.multiply(tint);
-            sm.envMapIntensity = 1.2;
+            sm.envMapIntensity = 1.25;
           }
           return c;
         });
@@ -177,6 +193,51 @@ export class SoldierPreview {
     }
   }
 
+  /** Display the selected firearm's 3D model in the foreground showcase. */
+  setWeapon(id: WeaponId): void {
+    if (this.activeWeaponId === id && this.currentWeapon) return;
+    this.activeWeaponId = id;
+    if (this.currentWeapon) {
+      this.weaponPivot.remove(this.currentWeapon);
+      this.currentWeapon = null;
+    }
+    this.weaponSpinner = null;
+
+    const def = WEAPONS[id];
+    if (!def) return;
+    const built = def.build();
+    const gun = built.root;
+
+    // Strip first-person hands & forearms so the pure 3D weapon model is showcased cleanly
+    const toRemove: Object3D[] = [];
+    gun.traverse((obj) => {
+      if (obj.name === 'vm-hand-r' || obj.name === 'vm-hand-l') toRemove.push(obj);
+    });
+    for (const o of toRemove) o.removeFromParent();
+
+    // Normalize gun to a consistent showcase width (~0.88 m for rifles/minigun, ~0.52 m for pistols)
+    gun.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(gun);
+    const size = box.getSize(new Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 0.05);
+    const targetSpan = def.slot === 'secondary' ? 0.5 : id === 'minigun' ? 0.92 : 0.84;
+    const scale = targetSpan / maxDim;
+    gun.scale.setScalar(scale);
+    gun.updateMatrixWorld(true);
+    const box2 = new Box3().setFromObject(gun);
+    const center = box2.getCenter(new Vector3());
+    gun.position.set(-center.x, -center.y, -center.z);
+
+    // Orient sideways (+X = muzzle) so the gun's full side profile reads clearly
+    const holder = new Group();
+    holder.add(gun);
+    holder.rotation.set(0.08, -Math.PI / 2 + 0.22, 0.04);
+
+    this.weaponPivot.add(holder);
+    this.currentWeapon = holder;
+    this.weaponSpinner = built.spinner ?? null;
+  }
+
   start(): void {
     if (this.active) return;
     if (!this.ensureRenderer()) return;
@@ -188,8 +249,13 @@ export class SoldierPreview {
       this.raf = requestAnimationFrame(loop);
       const dt = Math.min(0.05, (now - this.lastT) / 1000);
       this.lastT = now;
-      if (!this.dragging) this.yaw += dt * 0.35;
+      this.elapsed += dt;
+      if (!this.dragging) this.yaw += dt * 0.32;
       this.stage.rotation.y = this.yaw;
+      // Gentle showcase sway + live barrel spin for the Minigun!
+      this.weaponPivot.position.y = 0.44 + Math.sin(this.elapsed * 1.9) * 0.018;
+      this.weaponPivot.rotation.y = Math.sin(this.elapsed * 0.85) * 0.34;
+      if (this.weaponSpinner) this.weaponSpinner.rotation.z += dt * 7.5;
       this.mixer?.update(dt);
       this.renderer?.render(this.scene, this.camera);
     };

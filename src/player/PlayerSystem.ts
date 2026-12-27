@@ -18,7 +18,8 @@ import { Effects } from './Effects';
 import { Gear, GROUP_PLAYER } from './Gear';
 import { loadSavedLoadout, sanitizeLoadout, SOLDIERS, type LoadoutConfig, type SoldierDef } from './Loadout';
 import { PlayerOverlay } from './Overlay';
-import { MAT } from './WeaponModels';
+import { PlayerBody } from './PlayerBody';
+import { applySoldierHandsTheme } from './WeaponModels';
 import { Weapons, type WeaponId } from './Weapons';
 
 const STAND_H = 1.8;
@@ -64,6 +65,7 @@ export class PlayerSystem implements System {
   gear!: Gear;
   private fx!: Effects;
   private overlay!: PlayerOverlay;
+  private fpBody!: PlayerBody;
 
   // --- look ---
   yaw = 0;
@@ -140,6 +142,7 @@ export class PlayerSystem implements System {
 
     this.fx = new Effects(game.scene, game.camera);
     this.overlay = new PlayerOverlay();
+    this.fpBody = new PlayerBody(game);
     this.weapons = new Weapons(game, this, this.fx);
     this.gear = new Gear(game, this, this.fx);
     this.applyLoadout(this.loadout);
@@ -178,8 +181,8 @@ export class PlayerSystem implements System {
     this.soldier = SOLDIERS[this.loadout.soldier] ?? SOLDIERS.vanguard;
     this.maxHp = this.soldier.maxHp;
     this.handle.maxHp = this.maxHp;
-    MAT.sleeve.color.setHex(this.soldier.sleeveHex);
-    MAT.glove.color.setHex(this.soldier.gloveHex);
+    applySoldierHandsTheme(this.soldier.handsTheme);
+    void this.fpBody?.setSoldier(this.soldier);
     this.weapons.recoilMult = this.soldier.recoilMult;
     this.weapons.reloadMult = this.soldier.reloadMult;
     this.weapons.adsMult = this.soldier.adsMult;
@@ -320,7 +323,7 @@ export class PlayerSystem implements System {
     this.sprinting = sprintHeld && this.horizSpeed > 1.0 && !this.gear.busy;
     if (sprintHeld && this.crouched) this.sprinting = false;
 
-    let speed = (this.crouched ? CROUCH : sprintHeld ? SPRINT : WALK) * this.soldier.speedMult;
+    let speed = (this.crouched ? CROUCH : sprintHeld ? SPRINT : WALK) * this.soldier.speedMult * (this.weapons.def.moveMult ?? 1);
     if (!sprintHeld && this.weapons.ads > 0.5) speed *= ADS_MULT;
     if (az < 0) speed *= 0.85; // backpedal slower
     if (this.gear.busy) speed = 0;
@@ -438,6 +441,7 @@ export class PlayerSystem implements System {
     this.syncCamera();
 
     this.weapons.update(dt, active);
+    this.fpBody.update(dt, this.renderFeet, this.yaw, this.horizSpeed, this.crouched, this.sprinting, playing && this.alive);
     this.fx.update(dt);
 
     // overlays / post
@@ -602,6 +606,7 @@ export class PlayerSystem implements System {
     this.restorePost();
     this.gear?.dispose();
     this.weapons?.dispose();
+    this.fpBody?.dispose();
     this.fx?.dispose();
     this.overlay?.dispose();
     this.body?.dispose();

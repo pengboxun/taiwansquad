@@ -105,6 +105,8 @@ export class Briefing {
 
   // Loadout UI refs
   private preview!: SoldierPreview;
+  private previewWeaponTag!: HTMLElement;
+  private previewedWeapon: PrimaryWeaponId | SecondaryWeaponId = this.loadout.primary;
   private soldierCards = new Map<SoldierId, HTMLButtonElement>();
   private primaryCards = new Map<PrimaryWeaponId, HTMLButtonElement>();
   private secondaryCards = new Map<SecondaryWeaponId, HTMLButtonElement>();
@@ -240,12 +242,13 @@ export class Briefing {
     this.dossierRole = h('span', { class: 'dossier-role' });
     this.dossierPerk = h('p', { class: 'dossier-perk' });
     this.dossierStats = h('div', { class: 'dossier-stats' });
+    this.previewWeaponTag = h('span', { class: 'preview-wpn-tag' });
 
     const previewCol = h(
       'div',
       { class: 'panel soldier-preview-panel' },
-      h('div', { class: 'panel-label' }, bi('幹員檢視', 'Operator preview', 'bi'), h('span', { class: 'preview-hint', text: '拖曳旋轉 · DRAG TO ORBIT' })),
-      h('div', { class: 'soldier-stage' }, this.preview.canvas),
+      h('div', { class: 'panel-label' }, bi('幹員與武器檢視', 'Operator & weapon preview', 'bi'), h('span', { class: 'preview-hint', text: '拖曳旋轉 · DRAG TO ORBIT' })),
+      h('div', { class: 'soldier-stage' }, this.preview.canvas, this.previewWeaponTag),
       h(
         'div',
         { class: 'soldier-dossier' },
@@ -284,7 +287,11 @@ export class Briefing {
         h('span', { class: 'lo-sub', text: `${w.enName} · ${w.tag}` }),
         this.miniWeaponBars(w.stats),
       ) as HTMLButtonElement;
-      btn.addEventListener('click', () => this.updateLoadout({ primary: id }));
+      btn.addEventListener('click', () => {
+        this.previewedWeapon = id;
+        this.updateLoadout({ primary: id });
+        this.preview.setWeapon(id);
+      });
       primaryGrid.append(btn);
       this.primaryCards.set(id, btn);
     }
@@ -301,7 +308,11 @@ export class Briefing {
         h('span', { class: 'lo-sub', text: w.enName }),
         this.miniWeaponBars(w.stats),
       ) as HTMLButtonElement;
-      btn.addEventListener('click', () => this.updateLoadout({ secondary: id }));
+      btn.addEventListener('click', () => {
+        this.previewedWeapon = id;
+        this.updateLoadout({ secondary: id });
+        this.preview.setWeapon(id);
+      });
       secondaryGrid.append(btn);
       this.secondaryCards.set(id, btn);
     }
@@ -371,6 +382,7 @@ export class Briefing {
       this.preview.start();
       this.preview.resize();
       void this.preview.setSoldier(SOLDIERS[this.loadout.soldier]);
+      this.preview.setWeapon(this.previewedWeapon);
     } else {
       this.preview.stop();
       this.draw();
@@ -379,8 +391,10 @@ export class Briefing {
 
   private pickSoldier(id: SoldierId) {
     this.loadout = defaultLoadoutFor(id);
+    this.previewedWeapon = this.loadout.primary;
     this.commitLoadout();
     void this.preview.setSoldier(SOLDIERS[id]);
+    this.preview.setWeapon(this.previewedWeapon);
   }
 
   private updateLoadout(patch: Partial<LoadoutConfig>) {
@@ -407,6 +421,8 @@ export class Briefing {
     const s = SOLDIERS[this.loadout.soldier];
     const p = WEAPONS[this.loadout.primary];
     const sec = WEAPONS[this.loadout.secondary];
+    const shown = WEAPONS[this.previewedWeapon] ?? p;
+    this.previewWeaponTag.textContent = `${shown.label} · ${shown.enName}`;
 
     for (const [id, el] of this.soldierCards) el.classList.toggle('on', id === this.loadout.soldier);
     for (const [id, el] of this.primaryCards) el.classList.toggle('on', id === this.loadout.primary);
@@ -449,6 +465,7 @@ export class Briefing {
     if (this.activeTab === 'loadout') {
       this.preview.start();
       void this.preview.setSoldier(SOLDIERS[this.loadout.soldier]);
+      this.preview.setWeapon(this.previewedWeapon);
     }
   }
 

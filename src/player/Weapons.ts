@@ -12,6 +12,7 @@ import {
   buildDmr,
   buildHeavyPistol,
   buildMachinePistol,
+  buildMinigun,
   buildPistol,
   buildShotgun,
   buildSmg,
@@ -22,7 +23,7 @@ import type { Effects } from './Effects';
 import type { PlayerSystem } from './PlayerSystem';
 
 export type SecondaryWeaponId = 'pistol' | 'pistol_heavy' | 'machine_pistol';
-export type PrimaryWeaponId = 'carbine' | 'smg' | 'shotgun' | 'dmr';
+export type PrimaryWeaponId = 'carbine' | 'smg' | 'shotgun' | 'dmr' | 'minigun';
 export type WeaponId = SecondaryWeaponId | PrimaryWeaponId;
 export type WeaponSlot = 'secondary' | 'primary';
 
@@ -60,13 +61,17 @@ export interface WeaponDef {
   hipRot: Euler;
   /** Distance of the weapon origin in front of the eye when aimed. */
   adsZ: number;
+  /** Optional movement speed multiplier while holding this weapon (e.g. 0.8 for minigun). */
+  moveMult?: number;
+  /** If true, RMB braces at hip and pre-spins barrels instead of raising to eye level. */
+  hipBrace?: boolean;
   /** UI stat bars (1..10). */
   stats: { dmg: number; rof: number; acc: number; stealth: number };
   build: () => WeaponModel;
 }
 
 export const SECONDARY_WEAPONS: SecondaryWeaponId[] = ['pistol', 'pistol_heavy', 'machine_pistol'];
-export const PRIMARY_WEAPONS: PrimaryWeaponId[] = ['carbine', 'smg', 'shotgun', 'dmr'];
+export const PRIMARY_WEAPONS: PrimaryWeaponId[] = ['carbine', 'smg', 'shotgun', 'dmr', 'minigun'];
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   pistol: {
@@ -293,6 +298,40 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     stats: { dmg: 9, rof: 5, acc: 10, stealth: 2 },
     build: buildDmr,
   },
+  minigun: {
+    id: 'minigun',
+    slot: 'primary',
+    label: 'M134 火神機槍',
+    enName: 'M134 Vulcan Minigun',
+    tag: 'ROTARY · 1800 RPM',
+    magSize: 200,
+    spareMags: 1,
+    auto: true,
+    interval: 60 / 1800,
+    suppressed: false,
+    noise: 60,
+    noiseKind: 'gunshot',
+    bodyDamage: 26,
+    headDamage: 72,
+    limbDamage: 16,
+    pellets: 1,
+    hipSpread: 0.044,
+    adsSpread: 0.018,
+    moveSpread: 0.025,
+    bloomPerShot: 0.0025,
+    recoilPitch: 0.0085,
+    recoilYaw: 0.0075,
+    reloadTime: 3.6,
+    adsFov: 60,
+    adsTime: 0.28,
+    hipPos: new Vector3(0.19, -0.25, -0.36),
+    hipRot: new Euler(0.02, 0.05, 0.0),
+    adsZ: -0.32,
+    moveMult: 0.82,
+    hipBrace: true,
+    stats: { dmg: 9, rof: 10, acc: 5, stealth: 1 },
+    build: buildMinigun,
+  },
 };
 
 interface WeaponState {
@@ -327,6 +366,8 @@ export class Weapons {
   private swayX = 0;
   private swayY = 0;
   private tuck = 0;
+  /** Minigun barrel spin speed 0..1. */
+  spin = 0;
   /** Soldier modifiers applied from selected operator. */
   reloadMult = 1;
   recoilMult = 1;
@@ -582,6 +623,7 @@ export class Weapons {
     this.sinceShot += dt;
     this.bloom *= Math.exp(-dt * 5);
 
+    const isMini = this.def.id === 'minigun';
     if (active) {
       // switching: 1 = secondary, 2 = primary, wheel = toggle
       if (input.pressed('Digit1')) this.selectSlot('secondary');
@@ -591,9 +633,18 @@ export class Weapons {
         this.selectSlot(cur === 'secondary' ? 'primary' : 'secondary');
       }
       if (input.justPressed('reload')) this.startReload();
-      // firing
-      const wantFire = this.def.auto ? input.down('fire') : input.justPressed('fire');
-      if (wantFire) this.fire();
+      // Minigun spin-up: holding LMB or RMB spins the 6-barrel cluster up; fires once spun up.
+      if (isMini) {
+        const wantSpin = (input.down('fire') || input.down('aim')) && !this.busy && !p.sprinting && this.state.ammo > 0;
+        this.spin = MathUtils.clamp(this.spin + (wantSpin ? dt / 0.42 : -dt / 0.75), 0, 1);
+        if (input.down('fire') && this.spin >= 0.72) this.fire();
+      } else {
+        this.spin = Math.max(0, this.spin - dt * 2);
+        const wantFire = this.def.auto ? input.down('fire') : input.justPressed('fire');
+        if (wantFire) this.fire();
+      }
+    } else {
+      this.spin = Math.max(0, this.spin - dt * 1.6);
     }
 
     // reload progress
@@ -615,6 +666,7 @@ export class Weapons {
       const half = SWITCH_TIME / 2;
       if (this.switchT >= half && this.currentSlot !== this.switchTo) {
         this.currentSlot = this.switchTo;
+        this.spin = 0;
         this.applyVisibility();
       }
       switchDip = this.switchT < half ? this.switchT / half : 1 - (this.switchT - half) / half;
@@ -624,7 +676,7 @@ export class Weapons {
       }
     }
 
-    // ADS
+    // ADS (or hip brace for minigun)
     const wantAds = active && input.down('aim') && !p.sprinting && !this.busy && this.throwT >= 1 && this.tuck < 0.65;
     this.ads = MathUtils.clamp(this.ads + (wantAds ? 1 : -1) * (dt / (this.def.adsTime * this.adsMult)), 0, 1);
     const adsE = this.ads * this.ads * (3 - 2 * this.ads); // smoothstep
@@ -660,16 +712,19 @@ export class Weapons {
     const d = this.def;
     const m = s.model;
     const hold = this.holder[this.currentSlot];
-    const adsPos = _v.set(0, -m.sightHeight, d.adsZ);
+    const adsPos = d.hipBrace
+      ? _v.set(d.hipPos.x - 0.055, d.hipPos.y + 0.035, d.adsZ)
+      : _v.set(0, -m.sightHeight, d.adsZ);
     hold.position.lerpVectors(d.hipPos, adsPos, adsE);
     hold.rotation.set(d.hipRot.x * (1 - adsE), d.hipRot.y * (1 - adsE), d.hipRot.z * (1 - adsE));
 
     const bobAmp = (1 - 0.8 * adsE) * Math.min(1, p.horizSpeed / 3.2) * (p.sprinting ? 1.8 : 1);
     const ph = p.stridePhase;
     const vm = this.vmRoot;
+    const vib = isMini && this.spin > 0.2 ? (Math.random() - 0.5) * 0.0035 * this.spin : 0;
     vm.position.set(
-      this.swayX * (1 - 0.7 * adsE) + Math.sin(ph) * 0.006 * bobAmp,
-      this.swayY * (1 - 0.7 * adsE) - Math.abs(Math.cos(ph)) * 0.006 * bobAmp + p.landDip * 0.25,
+      this.swayX * (1 - 0.7 * adsE) + Math.sin(ph) * 0.006 * bobAmp + vib,
+      this.swayY * (1 - 0.7 * adsE) - Math.abs(Math.cos(ph)) * 0.006 * bobAmp + p.landDip * 0.25 + vib,
       this.kick * (0.022 + 0.01 * (1 - adsE)),
     );
     vm.rotation.set(this.kick * (0.06 - 0.03 * adsE) + this.swayY * 0.5, this.swayX * 0.8, -this.swayX * 0.6 - p.lean * 0.08);
@@ -701,9 +756,10 @@ export class Weapons {
     vm.rotation.x -= dip * 0.7;
     if (this.throwT < 1) this.throwT = Math.min(1, this.throwT + dt / 0.6);
 
-    // slide / bolt / shotgun pump
+    // slide / bolt / shotgun pump / minigun barrel rotation
     const slideDist = d.id === 'shotgun' ? 0.07 : d.slot === 'secondary' ? 0.022 : 0.014;
     m.slide.position.z = this.slideT * slideDist;
+    if (m.spinner) m.spinner.rotation.z += dt * this.spin * 38;
     this.hidden = p.deathT >= 1;
     this.applyVisibility();
   }

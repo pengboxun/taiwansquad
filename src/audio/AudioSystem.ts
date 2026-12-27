@@ -206,7 +206,8 @@ export class AudioSystem implements System {
     const w = (weapon ?? '').toLowerCase();
     const isPistol = /pistol|glock|p226|p320|handgun|sidearm|usp|m9|t75/.test(w);
     if (shooter === 'player') {
-      if (w === 'shotgun') S.shotgun(e, e.out({ wet: 0.7, life: 2.6 }), t);
+      if (w === 'minigun') S.minigun(e, e.out({ wet: 0.65, life: 1.4 }), t);
+      else if (w === 'shotgun') S.shotgun(e, e.out({ wet: 0.7, life: 2.6 }), t);
       else if (w === 'dmr') S.dmr(e, e.out({ wet: 0.65, life: 2.5 }), t);
       else if (w === 'pistol_heavy') S.heavyPistol(e, e.out({ wet: 0.6, life: 2.2 }), t);
       else if (w === 'smg' && suppressed) S.suppressedSmg(e, e.out({ wet: 0.16, life: 0.9 }), t);

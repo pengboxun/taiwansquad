@@ -103,6 +103,16 @@ export function suppressedSmg(e: E, out: AudioNode, t: number) {
   e.noise(out, t + 0.012, { dur: 0.012, gain: 0.28, type: 'bandpass', freq: 3100, q: 4 });
 }
 
+/** M134 Minigun: punchy high-RPM rotary cannon bark + electric drive whine. */
+export function minigun(e: E, out: AudioNode, t: number) {
+  const drive = e.drive(out, 1.3);
+  e.noise(drive, t, { dur: 0.028, gain: 0.95, type: 'highpass', freq: 1600, q: 0.6 });
+  e.noise(drive, t, { dur: 0.075, gain: 0.9, type: 'lowpass', freq: 2400, freqEnd: 280, q: 0.8 });
+  e.tone(drive, t, { f: 105, fEnd: 46, dur: 0.065, gain: 0.85, sweep: 0.05 });
+  // electric rotary motor whine
+  e.tone(out, t, { f: 420, fEnd: 460, dur: 0.06, gain: 0.14, type: 'sawtooth' });
+}
+
 // ---------------------------------------------------------------- impacts
 
 export function fleshHit(e: E, out: AudioNode, t: number, head = false) {

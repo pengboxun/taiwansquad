@@ -9,6 +9,7 @@
  */
 import {
   BoxGeometry,
+  CanvasTexture,
   CapsuleGeometry,
   CylinderGeometry,
   DoubleSide,
@@ -17,6 +18,8 @@ import {
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
+  RepeatWrapping,
+  SRGBColorSpace,
   TorusGeometry,
   Quaternion,
   Vector3,
@@ -29,11 +32,24 @@ export interface WeaponModel {
   root: Group;
   muzzle: Object3D;
   mag: Object3D;
-  /** Moving part animated on each shot (pistol slide / carbine bolt carrier). */
+  /** Moving part animated on each shot (pistol slide / carbine bolt carrier / shotgun pump). */
   slide: Object3D;
+  /** Optional rotating barrel cluster (minigun). */
+  spinner?: Object3D;
   sightHeight: number;
   /** Distance of the sight line's rear aperture from origin along -Z (eye relief reference). */
   sightZ: number;
+}
+
+export type SleevePattern = 'swat' | 'stealth' | 'camo' | 'urban';
+
+export interface SoldierHandsTheme {
+  pattern: SleevePattern;
+  sleeveHex: number;
+  cuffHex: number;
+  gloveHex: number;
+  knuckleHex: number;
+  accentHex: number;
 }
 
 // --- materials (shared, PBR) -------------------------------------------------
@@ -54,12 +70,94 @@ export const MAT = {
   lens: new MeshPhysicalMaterial({
     color: 0x223322, roughness: 0.05, metalness: 0.0, transmission: 0, transparent: true, opacity: 0.18, envMapIntensity: 2.5, name: 'vm-lens',
   }),
-  glove: new MeshStandardMaterial({ color: 0x3a3a34, roughness: 0.85, metalness: 0.0, envMapIntensity: ENV, name: 'vm-glove' }),
-  gloveKnuckle: new MeshStandardMaterial({ color: 0x222320, roughness: 0.6, metalness: 0.0, envMapIntensity: ENV, name: 'vm-glove-armor' }),
-  sleeve: new MeshStandardMaterial({ color: 0x3c4249, roughness: 0.95, metalness: 0.0, envMapIntensity: ENV, name: 'vm-sleeve' }),
+  glove: new MeshStandardMaterial({ color: 0x3a3a34, roughness: 0.82, metalness: 0.04, envMapIntensity: ENV, name: 'vm-glove' }),
+  gloveKnuckle: new MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.48, metalness: 0.22, envMapIntensity: ENV, name: 'vm-glove-armor' }),
+  gloveStrap: new MeshStandardMaterial({ color: 0x17181a, roughness: 0.88, metalness: 0.0, envMapIntensity: ENV, name: 'vm-glove-strap' }),
+  sleeve: new MeshStandardMaterial({ color: 0x3c4249, roughness: 0.92, metalness: 0.0, envMapIntensity: ENV, name: 'vm-sleeve' }),
+  cuff: new MeshStandardMaterial({ color: 0x262a30, roughness: 0.88, metalness: 0.05, envMapIntensity: ENV, name: 'vm-cuff' }),
+  unitTrim: new MeshStandardMaterial({ color: 0x5fa4e6, roughness: 0.55, metalness: 0.15, envMapIntensity: ENV, name: 'vm-unit-trim' }),
+  watchGlow: new MeshStandardMaterial({ color: 0x051412, emissive: 0x48c78e, emissiveIntensity: 2.4, roughness: 0.15, name: 'vm-watch-glow' }),
   chrome: new MeshStandardMaterial({ color: 0x8c929a, roughness: 0.24, metalness: 0.95, envMapIntensity: ENV * 1.2, name: 'vm-chrome' }),
   tan: new MeshStandardMaterial({ color: 0x6b5c47, roughness: 0.68, metalness: 0.05, envMapIntensity: ENV, name: 'vm-tan' }),
 };
+
+const sleeveTexCache = new Map<SleevePattern, CanvasTexture>();
+
+function getSleeveTexture(pattern: SleevePattern): CanvasTexture {
+  const cached = sleeveTexCache.get(pattern);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  // Base mid-grey so material.color tints cleanly
+  ctx.fillStyle = '#d4d4d4';
+  ctx.fillRect(0, 0, 128, 128);
+  // Subtle ripstop weave grid
+  ctx.strokeStyle = 'rgba(0,0,0,0.09)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 128; i += 8) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0); ctx.lineTo(i, 128);
+    ctx.moveTo(0, i); ctx.lineTo(128, i);
+    ctx.stroke();
+  }
+  if (pattern === 'camo') {
+    // Organic woodland/olive BDU blotches matching soldier.glb
+    const blobs: [number, number, number, number, string][] = [
+      [18, 22, 34, 22, '#6d7552'], [86, 18, 40, 26, '#8f8764'], [46, 62, 44, 28, '#4a503a'],
+      [104, 78, 36, 26, '#6d7552'], [12, 98, 38, 24, '#9a8f6a'], [68, 108, 34, 20, '#3e4232'],
+      [110, 44, 28, 20, '#3e4232'], [28, 52, 24, 18, '#8f8764'],
+    ];
+    for (const [x, y, rx, ry, col] of blobs) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx * 0.6, ry * 0.6, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (pattern === 'urban') {
+    // Digital tactical urban pattern matching Overwatch's soldier.glb
+    const cols = ['#8d949c', '#5b636b', '#aeb3b8', '#42484f'];
+    let seed = 1337;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 42; i++) {
+      ctx.fillStyle = cols[i % cols.length];
+      const w = 10 + Math.floor(rnd() * 18);
+      const h = 6 + Math.floor(rnd() * 12);
+      ctx.fillRect(Math.floor(rnd() * 116), Math.floor(rnd() * 116), w, h);
+    }
+  } else if (pattern === 'stealth') {
+    // Subtle dark carbon/hex-rib stealth weave
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    for (let y = 0; y < 128; y += 16) {
+      for (let x = 0; x < 128; x += 16) {
+        ctx.fillRect(x + ((y / 16) % 2 ? 6 : 0), y, 8, 6);
+      }
+    }
+  } else {
+    // SWAT crisp ripstop with tactical seam stripes
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let y = 0; y < 128; y += 32) ctx.fillRect(0, y, 128, 2);
+  }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  tex.wrapS = tex.wrapT = RepeatWrapping;
+  tex.repeat.set(2, 2);
+  sleeveTexCache.set(pattern, tex);
+  return tex;
+}
+
+/** Synchronize first-person arms, cuffs, gloves, and wrist watch with the chosen soldier. */
+export function applySoldierHandsTheme(theme: SoldierHandsTheme): void {
+  MAT.sleeve.color.setHex(theme.sleeveHex);
+  MAT.sleeve.map = getSleeveTexture(theme.pattern);
+  MAT.sleeve.needsUpdate = true;
+  MAT.cuff.color.setHex(theme.cuffHex);
+  MAT.glove.color.setHex(theme.gloveHex);
+  MAT.gloveKnuckle.color.setHex(theme.knuckleHex);
+  MAT.unitTrim.color.setHex(theme.accentHex);
+  MAT.watchGlow.emissive.setHex(theme.accentHex);
+}
 
 function mesh(geo: BufferGeometry, mat: Material, x = 0, y = 0, z = 0, parent?: Object3D): Mesh {
   const m = new Mesh(geo, mat);
@@ -636,6 +734,102 @@ export function buildDmr(): WeaponModel {
 }
 
 // ---------------------------------------------------------------------------
+// M134 Vulcan Minigun (6 rotating barrels, electric motor, chainsaw grip, drum)
+// ---------------------------------------------------------------------------
+export function buildMinigun(): WeaponModel {
+  const root = new Group();
+  root.name = 'vm-minigun';
+  const g = new Group();
+  root.add(g);
+
+  // Heavy cylindrical breech & rotary housing
+  mesh(cylZ(0.068, 0.24, 24), MAT.anodized, 0, 0, -0.02, g);
+  mesh(cylZ(0.072, 0.032, 24), MAT.steel, 0, 0, -0.13, g); // front flange
+  mesh(cylZ(0.072, 0.03, 24), MAT.steel, 0, 0, 0.095, g); // rear flange
+  // Top electric drive motor + cooling fins
+  mesh(cylZ(0.032, 0.16, 18), MAT.slide, 0, 0.076, -0.01, g);
+  for (let i = 0; i < 6; i++) mesh(cylZ(0.036, 0.005, 18), MAT.dark, 0, 0.076, -0.07 + i * 0.024, g);
+
+  // Rotating 6-barrel cluster (`spinner` rotates around Z!)
+  const spinner = new Group();
+  spinner.position.set(0, 0, -0.14);
+  g.add(spinner);
+  const ringR = 0.036;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const bx = Math.cos(a) * ringR;
+    const by = Math.sin(a) * ringR;
+    mesh(cylZ(0.0095, 0.56, 14), MAT.steel, bx, by, -0.28, spinner);
+    mesh(cylZ(0.0065, 0.004, 10), MAT.dark, bx, by, -0.561, spinner); // barrel bore
+  }
+  // Central drive shaft + 3 perforated barrel clamp discs
+  mesh(cylZ(0.014, 0.52, 14), MAT.anodized, 0, 0, -0.26, spinner);
+  for (const cz of [-0.14, -0.34, -0.51]) {
+    mesh(cylZ(0.052, 0.018, 22), MAT.anodized, 0, 0, cz, spinner);
+    mesh(new TorusGeometry(0.052, 0.004, 8, 24), MAT.steel, 0, 0, cz, spinner);
+  }
+  // Flash suppressor collar at the muzzle
+  mesh(cylZ(0.054, 0.025, 22), MAT.dark, 0, 0, -0.555, spinner);
+
+  const muzzle = new Object3D();
+  muzzle.position.set(0, 0, -0.72);
+  g.add(muzzle);
+
+  // Side ammo feed chute + massive 200-round ammo drum (`mag`)
+  const mag = new Group();
+  mag.position.set(-0.08, -0.055, -0.04);
+  g.add(mag);
+  mesh(rbox(0.09, 0.14, 0.18, 0.012), MAT.cerakote, -0.04, -0.02, 0, mag);
+  mesh(rbox(0.095, 0.018, 0.184, 0.004), MAT.dark, -0.04, 0.02, 0, mag);
+  // Brass linked ammo belt feeding into breech
+  for (let i = 0; i < 6; i++) {
+    mesh(cylZ(0.006, 0.048, 8), MAT.brass, 0.012, 0.025 + i * 0.011, -0.01 + (i % 2) * 0.004, mag).rotation.y = Math.PI / 2;
+  }
+
+  // Top chainsaw carry handle (support hand grips here!)
+  const handle = new Group();
+  handle.position.set(0, 0.125, -0.21);
+  g.add(handle);
+  mesh(rbox(0.014, 0.075, 0.022, 0.003), MAT.anodized, -0.048, -0.032, 0, handle);
+  mesh(rbox(0.014, 0.075, 0.022, 0.003), MAT.anodized, 0.048, -0.032, 0, handle);
+  const bar = mesh(cylZ(0.014, 0.11, 14), MAT.polymerTex, 0, 0.006, 0, handle);
+  bar.rotation.y = Math.PI / 2;
+  // Red tactical status LED on motor
+  mesh(box(0.008, 0.008, 0.006), MAT.redDot, 0.024, 0.096, 0.05, g);
+
+  // Rear spade grip + firing trigger (firing hand grips here!)
+  const rear = new Group();
+  rear.position.set(0, 0.02, 0.155);
+  g.add(rear);
+  mesh(rbox(0.09, 0.018, 0.07, 0.004), MAT.anodized, 0, 0.042, -0.02, rear);
+  mesh(rbox(0.09, 0.018, 0.07, 0.004), MAT.anodized, 0, -0.042, -0.02, rear);
+  const spade = new Group();
+  spade.position.set(0.038, 0.04, 0.015);
+  rear.add(spade);
+  mesh(rbox(0.026, 0.095, 0.034, 0.007), MAT.polymerTex, 0, -0.042, 0, spade);
+
+  const slide = new Group(); // dummy anchor (minigun uses spinner)
+  g.add(slide);
+
+  // Hands: right hand on rear spade grip, left hand on top chainsaw bar
+  const hr = buildGripHand(1, 0.028, 0.036, { indexForward: true });
+  hr.position.set(0, -0.004, 0);
+  spade.add(hr);
+  addForearm(hr, new Vector3(0.65, -0.45, 1), 1, 0.45);
+
+  const hlWrap = new Group();
+  hlWrap.position.set(-0.01, 0.008, 0);
+  hlWrap.rotation.z = -Math.PI / 2;
+  handle.add(hlWrap);
+  const hl = buildGripHand(-1, 0.028, 0.03);
+  hl.position.set(0, 0.01, 0);
+  hlWrap.add(hl);
+  addForearm(hl, new Vector3(-0.75, -0.65, 1), -1, 0.48);
+
+  return { root, muzzle, mag, slide, spinner, sightHeight: 0.125, sightZ: -0.06 };
+}
+
+// ---------------------------------------------------------------------------
 // Gloved hands gripping a handle. Frame: +Y along the handle (up), -Z = front
 // of the handle, +X = right. `side` 1 = right hand, -1 = left hand.
 // gw/gd = handle width/depth. Origin = top centre of the handle.
@@ -643,41 +837,47 @@ export function buildDmr(): WeaponModel {
 export function buildGripHand(side: 1 | -1, gw: number, gd: number, opts: { indexForward?: boolean } = {}): Group {
   const h = new Group();
   h.name = side > 0 ? 'vm-hand-r' : 'vm-hand-l';
-  const r = 0.0095; // finger radius
-  // palm on the hand's side of the handle + heel behind it
-  mesh(rbox(0.026, 0.082, gd + 0.022, 0.012, 4), MAT.glove, side * (gw / 2 + 0.012), -0.045, 0.004, h);
-  mesh(rbox(gw + 0.026, 0.05, 0.03, 0.014, 4), MAT.glove, side * 0.008, -0.032, gd / 2 + 0.012, h);
-  // knuckle armour on the back of the hand
-  mesh(rbox(0.008, 0.07, 0.035, 0.004), MAT.gloveKnuckle, side * (gw / 2 + 0.024), -0.045, -0.006, h);
-  // three wrapped fingers (middle/ring/pinky) across the front + curled tips on the far side
+  const r = 0.0094; // finger radius
+  // Sculpted palm + thumb-webbing + heel pad
+  mesh(rbox(0.027, 0.084, gd + 0.024, 0.012, 4), MAT.glove, side * (gw / 2 + 0.012), -0.045, 0.004, h);
+  mesh(rbox(gw + 0.028, 0.052, 0.032, 0.014, 4), MAT.glove, side * 0.008, -0.032, gd / 2 + 0.012, h);
+  // Reinforced palm grip leather patch
+  mesh(rbox(0.006, 0.062, gd + 0.006, 0.003), MAT.gloveStrap, side * (gw / 2 + 0.001), -0.044, -0.002, h);
+  // Molded carbon hard-knuckle guard + individual knuckle ridges on back of hand
+  mesh(rbox(0.009, 0.072, 0.032, 0.004), MAT.gloveKnuckle, side * (gw / 2 + 0.024), -0.045, -0.008, h);
+  for (let i = 0; i < 4; i++) {
+    mesh(rbox(0.007, 0.014, 0.014, 0.004), MAT.gloveKnuckle, side * (gw / 2 + 0.026), -0.018 - i * 0.0185, -0.018, h);
+  }
+  // Wrapped fingers with armored mid-phalanx pads
   const fingers = opts.indexForward ? 3 : 4;
   for (let i = 0; i < fingers; i++) {
     const y = -0.024 - i * 0.0205 - (opts.indexForward ? 0 : -0.012);
     const len = gw + 0.012 - i * 0.002;
     const f = mesh(new CapsuleGeometry(r, len, 4, 10), MAT.glove, side * 0.004, y, -gd / 2 - r * 0.85, h);
     f.rotation.z = Math.PI / 2;
-    const tip = mesh(new CapsuleGeometry(r * 0.95, 0.016, 4, 8), MAT.glove, -side * (gw / 2 + r * 0.6), y, -gd / 2 + 0.01, h);
+    // knuckle joint pad on each finger
+    mesh(rbox(0.012, 0.011, 0.005, 0.002), MAT.gloveKnuckle, side * (gw / 4), y, -gd / 2 - r * 1.65, h);
+    const tip = mesh(new CapsuleGeometry(r * 0.94, 0.016, 4, 8), MAT.glove, -side * (gw / 2 + r * 0.6), y, -gd / 2 + 0.01, h);
     tip.rotation.x = Math.PI / 2;
   }
-  // index finger laid forward along the frame (trigger discipline / support)
+  // Index finger laid forward along the frame (trigger discipline / support)
   if (opts.indexForward) {
-    const idx = mesh(new CapsuleGeometry(r * 0.95, 0.05, 4, 10), MAT.glove, side * (gw / 2 + 0.006), 0.002, -gd / 2 - 0.022, h);
+    const idx = mesh(new CapsuleGeometry(r * 0.94, 0.052, 4, 10), MAT.glove, side * (gw / 2 + 0.006), 0.002, -gd / 2 - 0.022, h);
     idx.rotation.x = Math.PI / 2;
+    mesh(rbox(0.01, 0.009, 0.014, 0.002), MAT.gloveKnuckle, side * (gw / 2 + 0.012), 0.003, -gd / 2 - 0.016, h);
   }
-  // thumb along the far side, pointing forward
-  const th = mesh(new CapsuleGeometry(0.0105, 0.045, 4, 10), MAT.glove, -side * (gw / 2 + 0.009), 0.004, -0.006, h);
+  // Thumb along the far side, pointing forward
+  const th = mesh(new CapsuleGeometry(0.0105, 0.046, 4, 10), MAT.glove, -side * (gw / 2 + 0.009), 0.004, -0.006, h);
   th.rotation.x = Math.PI / 2 - 0.15;
   th.rotation.y = side * 0.12;
   return h;
 }
 
 /**
- * Adds a sleeve + cuff forearm to `hand`, pointing along `dirParent` (a
- * direction in the weapon root frame, roughly toward the elbow). The weapon
- * root must have an identity transform when this is called (build time).
+ * Adds a tactical glove cuff, velcro wrist strap, glowing GPS watch (left wrist),
+ * and textured ripstop/camo combat sleeve forearm pointing along `dirParent`.
  */
 export function addForearm(hand: Group, dirParent: Vector3, side: 1 | -1, len = 0.42): void {
-  // dirParent is given in the WEAPON frame: walk up to the weapon root.
   let top: Object3D = hand;
   while (top.parent) top = top.parent;
   top.updateMatrixWorld(true);
@@ -685,19 +885,31 @@ export function addForearm(hand: Group, dirParent: Vector3, side: 1 | -1, len = 
   const d = dirParent.clone().normalize().applyQuaternion(inv);
   const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), d);
   const wrist = new Vector3(side * 0.012, -0.06, 0.035);
-  const cuff = new Mesh(cylZ(0.031, 0.07, 16, 0.033), MAT.glove);
-  cuff.quaternion.copy(q);
-  cuff.position.copy(wrist).addScaledVector(d, 0.03);
-  hand.add(cuff);
-  const sl = new Mesh(cylZ(0.034, len, 16, 0.041), MAT.sleeve);
-  sl.quaternion.copy(q);
-  sl.position.copy(wrist).addScaledVector(d, 0.065 + len / 2);
-  hand.add(sl);
-  // rolled cuff ring of the sleeve
-  const ring = new Mesh(new TorusGeometry(0.035, 0.007, 8, 20), MAT.sleeve);
-  ring.quaternion.copy(q);
-  ring.position.copy(wrist).addScaledVector(d, 0.068);
-  hand.add(ring);
+
+  const arm = new Group();
+  arm.position.copy(wrist);
+  arm.quaternion.copy(q);
+  hand.add(arm);
+
+  // Tapered glove gauntlet + velcro wrist strap
+  mesh(cylZ(0.03, 0.068, 16, 0.033), MAT.glove, 0, 0, 0.03, arm);
+  mesh(cylZ(0.0345, 0.018, 18, 0.0345), MAT.gloveStrap, 0, 0, 0.044, arm);
+  mesh(rbox(0.018, 0.008, 0.016, 0.002), MAT.gloveKnuckle, 0, 0.032, 0.044, arm); // strap buckle
+
+  // Left wrist tactical OLED GPS watch (visible in first-person!)
+  if (side === -1) {
+    const watch = new Group();
+    watch.position.set(0.014, 0.031, 0.056);
+    watch.rotation.z = -0.35;
+    arm.add(watch);
+    mesh(rbox(0.034, 0.011, 0.038, 0.004), MAT.dark, 0, 0, 0, watch);
+    mesh(rbox(0.025, 0.003, 0.028, 0.001), MAT.watchGlow, 0, 0.0055, 0, watch);
+  }
+
+  // Rolled tactical cuff + unit color trim + ripstop/camo combat sleeve
+  mesh(new TorusGeometry(0.036, 0.0075, 8, 22), MAT.cuff, 0, 0, 0.072, arm);
+  mesh(cylZ(0.0372, 0.012, 18, 0.0378), MAT.unitTrim, 0, 0, 0.088, arm);
+  mesh(cylZ(0.036, len, 18, 0.044), MAT.sleeve, 0, 0, 0.072 + len / 2, arm);
 }
 
 /** Flashbang (M84 style) for the throw viewmodel / world projectile. */

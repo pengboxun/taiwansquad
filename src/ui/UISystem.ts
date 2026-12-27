@@ -140,7 +140,7 @@ export class UISystem implements System {
           btn('設定', 'Settings', () => this.openSheet('settings')),
           btn('操作說明', 'Controls', () => this.openSheet('controls')),
         ),
-        h('p', { class: 'menu-foot', text: 'v0.2 · 4 OPERATORS · 7 WEAPONS · CUSTOM LOADOUTS' }),
+        h('p', { class: 'menu-foot', text: 'v0.3 · 4 OPERATORS · 8 WEAPONS (M134 MINIGUN) · CUSTOM LOADOUTS' }),
       ),
     );
   }

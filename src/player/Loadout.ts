@@ -2,6 +2,7 @@
  * Selectable Taiwan Squad (維安特勤隊) soldiers & customizable pre-mission loadouts.
  * Persisted to localStorage (`ts.loadout`) and applied by PlayerSystem on deploy/restart.
  */
+import type { SoldierHandsTheme } from './WeaponModels';
 import type { PrimaryWeaponId, SecondaryWeaponId } from './Weapons';
 
 export type SoldierId = 'vanguard' | 'ghost' | 'breacher' | 'overwatch';
@@ -17,11 +18,11 @@ export interface SoldierDef {
   perkEn: string;
   /** Relative path under public/ for the 3D preview model. */
   modelUrl: string;
-  /** Uniform tint applied in 3D preview (hex) and first-person sleeves/gloves. */
+  /** Uniform tint applied in 3D preview (hex) and first-person body. */
   previewTint: number;
   accentColor: string;
-  sleeveHex: number;
-  gloveHex: number;
+  /** First-person arms, cuffs, gloves, camo pattern, and wrist watch matching the soldier model. */
+  handsTheme: SoldierHandsTheme;
   /** Gameplay modifiers. */
   maxHp: number;
   speedMult: number;
@@ -57,8 +58,14 @@ export const SOLDIERS: Record<SoldierId, SoldierDef> = {
     modelUrl: 'assets/characters/operator.glb',
     previewTint: 0x9fb4cc,
     accentColor: '#5fa4e6',
-    sleeveHex: 0x343d48,
-    gloveHex: 0x2b2d30,
+    handsTheme: {
+      pattern: 'swat',
+      sleeveHex: 0x2c3746,
+      cuffHex: 0x1d242e,
+      gloveHex: 0x25282c,
+      knuckleHex: 0x14171c,
+      accentHex: 0x5fa4e6,
+    },
     maxHp: 110,
     speedMult: 1.0,
     recoilMult: 0.95,
@@ -81,8 +88,14 @@ export const SOLDIERS: Record<SoldierId, SoldierDef> = {
     modelUrl: 'assets/characters/operator.glb',
     previewTint: 0x76899e,
     accentColor: '#48c78e',
-    sleeveHex: 0x202730,
-    gloveHex: 0x1d2024,
+    handsTheme: {
+      pattern: 'stealth',
+      sleeveHex: 0x191e26,
+      cuffHex: 0x12161c,
+      gloveHex: 0x181a1d,
+      knuckleHex: 0x0d1012,
+      accentHex: 0x48c78e,
+    },
     maxHp: 95,
     speedMult: 1.1,
     recoilMult: 1.0,
@@ -105,8 +118,14 @@ export const SOLDIERS: Record<SoldierId, SoldierDef> = {
     modelUrl: 'assets/characters/soldier.glb',
     previewTint: 0xb8c4a4,
     accentColor: '#e08b3e',
-    sleeveHex: 0x454c3a,
-    gloveHex: 0x2e2a23,
+    handsTheme: {
+      pattern: 'camo',
+      sleeveHex: 0x8f9974,
+      cuffHex: 0x4a503a,
+      gloveHex: 0x6b5842,
+      knuckleHex: 0x2d261e,
+      accentHex: 0xe08b3e,
+    },
     maxHp: 130,
     speedMult: 0.95,
     recoilMult: 0.82,
@@ -129,8 +148,14 @@ export const SOLDIERS: Record<SoldierId, SoldierDef> = {
     modelUrl: 'assets/characters/soldier.glb',
     previewTint: 0x9aa8b4,
     accentColor: '#c9a24b',
-    sleeveHex: 0x2f363a,
-    gloveHex: 0x3a342a,
+    handsTheme: {
+      pattern: 'urban',
+      sleeveHex: 0x7e8a94,
+      cuffHex: 0x3b4249,
+      gloveHex: 0x4e463a,
+      knuckleHex: 0x24211c,
+      accentHex: 0xc9a24b,
+    },
     maxHp: 100,
     speedMult: 1.05,
     recoilMult: 0.75,
@@ -170,7 +195,7 @@ export function sanitizeLoadout(raw: Partial<LoadoutConfig> | null | undefined):
   const soldier: SoldierId = raw?.soldier && raw.soldier in SOLDIERS ? raw.soldier : 'vanguard';
   const base = defaultLoadoutFor(soldier);
   const primary: PrimaryWeaponId =
-    raw?.primary === 'carbine' || raw?.primary === 'smg' || raw?.primary === 'shotgun' || raw?.primary === 'dmr'
+    raw?.primary === 'carbine' || raw?.primary === 'smg' || raw?.primary === 'shotgun' || raw?.primary === 'dmr' || raw?.primary === 'minigun'
       ? raw.primary
       : base.primary;
   const secondary: SecondaryWeaponId =
